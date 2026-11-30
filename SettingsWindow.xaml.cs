@@ -6,10 +6,19 @@ using Dnex.Services;
 
 namespace Dnex;
 
-/// <summary>Окно настроек. Сохраняет settings.json; «Отмена» ничего не меняет.</summary>
+/// <summary>
+/// Окно настроек. Сохраняет settings.json; «Отмена» ничего не меняет. Поля правятся в копии (_settings), а «Сохранить»
+/// переносит в самые свежие настройки (_current) только то, что поменяли в окне (аудит P-10, SettingsMerge).
+/// Язык и «Два DNS» сохраняются сразу в настоящие настройки, как раньше.
+/// </summary>
 public partial class SettingsWindow : Window
 {
+    /// <summary>Копия, которую правят поля окна.</summary>
     private readonly AppSettings _settings;
+    /// <summary>Снимок при открытии: с ним сравнивается копия, чтобы понять, что человек поменял.</summary>
+    private readonly AppSettings _opened;
+    /// <summary>Настоящие настройки главного окна. Функция, а не объект: «Отменить» и перечитывание заменяют объект.</summary>
+    private readonly Func<AppSettings> _current;
 
     /// <summary>true, если настройки сохранены.</summary>
     public bool Saved { get; private set; }
@@ -25,13 +34,14 @@ public partial class SettingsWindow : Window
 
     private void ShowSplitStatus()
     {
-        var s = _settings.SplitDns;
+        var s = _current().SplitDns;
         SplitStatus.Text = s.Enabled ? $"Включено: общий DNS «{s.GeneralName}», ИИ через выбранный сервер" : "Выключено";
     }
 
     private void SplitDns_Click(object sender, RoutedEventArgs e)
     {
-        if (!new SplitDnsWindow(_settings, this).ShowDialog()) return;
+        // «Два DNS» сохраняются сразу в настоящие настройки, не в копию окна
+        if (!new SplitDnsWindow(_current(), this).ShowDialog()) return;
         SplitChanged = true;
         ShowSplitStatus();
     }
@@ -54,8 +64,14 @@ public partial class SettingsWindow : Window
         Top = Math.Clamp(top, area.Top + 20, Math.Max(area.Top + 20, area.Bottom - 20 - height));
     }
 
-    public SettingsWindow(AppSettings settings)
+    public SettingsWindow(AppSettings settings) : this(() => settings) { }
+
+    public SettingsWindow(Func<AppSettings> current)
     {
+        _current = current;
+        _settings = SettingsMerge.Clone(current());
+        _opened = SettingsMerge.Clone(current());
+        var settings = _settings;
         InitializeComponent();
         ShowRollback();
         SourceInitialized += (_, _) => Services.DarkTitle.Apply(this);
@@ -64,7 +80,6 @@ public partial class SettingsWindow : Window
         Width = Math.Min(Width, Ui.WorkAreaOf(null).Width - 40);
         Height = Math.Min(Height, Ui.WorkAreaOf(null).Height - 40);
         Loaded += (_, _) => Dispatcher.BeginInvoke(FitPage, System.Windows.Threading.DispatcherPriority.Loaded);
-        _settings = settings;
         ShowSplitStatus();
         RefDoh.Text = settings.ReferenceDoh;
         TimeoutBox.Text = settings.TimeoutSeconds.ToString();
@@ -101,7 +116,7 @@ public partial class SettingsWindow : Window
         var v = Assembly.GetExecutingAssembly().GetName().Version;
         VersionText.Text = $"Версия {v?.Major}.{v?.Minor}.{v?.Build} · Windows 10 и 11 · .NET 8";
         // ID устройства раньше стоял в заголовке главного окна. Тот же ID, что уходит в счетчик пользователей
-        DeviceIdValue.Text = Environment.GetEnvironmentVariable("DNEX_NO_AUTORESTORE") == "1" ? "a1b2c3d4e5f60718293a4b5c6d7e8f90" : UsageCounter.DeviceId(_settings);
+        DeviceIdValue.Text = Environment.GetEnvironmentVariable("DNEX_NO_AUTORESTORE") == "1" ? "a1b2c3d4e5f60718293a4b5c6d7e8f90" : UsageCounter.DeviceId(_current()); // номер может записаться в настоящие настройки
         SideVersion.Text = $"CHIMERION {v?.Major}.{v?.Minor}.{v?.Build}";
         // В режиме скрытия данных путь без имени пользователя Windows
         DataPathText.Text = PrivacyGuard.Enabled ? Storage.Dir.Replace(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "%USERPROFILE%", StringComparison.OrdinalIgnoreCase) : Storage.Dir;
@@ -336,10 +351,12 @@ public partial class SettingsWindow : Window
     /// </summary>
     private void Lang_Checked(object sender, RoutedEventArgs e)
     {
-        if (sender is not FrameworkElement { Tag: string lang } || !IsLoaded && _settings.Language == lang) return;
-        if (_settings.Language == lang && Loc.Lang == lang) return;
-        _settings.Language = lang;
-        try { Storage.Save("settings.json", _settings); } catch (Exception) { /* язык все равно сменится, запишется при «Сохранить» */ }
+        var live = _current(); // язык пишется сразу в настоящие настройки, не в копию окна
+        if (sender is not FrameworkElement { Tag: string lang } || !IsLoaded && live.Language == lang) return;
+        if (live.Language == lang && Loc.Lang == lang) return;
+        live.Language = lang;
+        _settings.Language = _opened.Language = lang;
+        try { Storage.Save("settings.json", live); } catch (Exception) { /* язык все равно сменится, запишется при «Сохранить» */ }
         Loc.SetLanguage(lang);
     }
 
@@ -372,12 +389,7 @@ public partial class SettingsWindow : Window
         if (!int.TryParse(WatchdogBox.Text, out var watchdog) || watchdog < 15 || watchdog > 600) { Fail("Watch", "Сторож DNS: от 15 до 600 секунд", WatchdogBox); return; }
         if (!int.TryParse(PingBox.Text, out var pingMinutes) || pingMinutes < 1 || pingMinutes > 60) { Fail("Check", "Обновление пинга: от 1 до 60 минут", PingBox); return; }
 
-        _settings.ReferenceDoh = doh;
-        _settings.TimeoutSeconds = timeout;
-        _settings.Parallelism = parallel;
-        _settings.CloseToTray = CloseToTrayBox.IsChecked == true;
-        _settings.GlobalHotkeys = HotkeysBox.IsChecked == true;
-        _settings.CheckUpdates = CheckUpdatesBox.IsChecked == true;
+        // Автозапуск первым: если Windows его не дала, в настройках еще ничего не поменялось (аудит P-10)
         if (AutoStartBox.IsChecked != AutoStart.IsEnabled())
         {
             IsEnabled = false; // пока идет запрос прав и планировщик, второй раз не нажать
@@ -392,6 +404,12 @@ public partial class SettingsWindow : Window
                 return;
             }
         }
+        _settings.ReferenceDoh = doh;
+        _settings.TimeoutSeconds = timeout;
+        _settings.Parallelism = parallel;
+        _settings.CloseToTray = CloseToTrayBox.IsChecked == true;
+        _settings.GlobalHotkeys = HotkeysBox.IsChecked == true;
+        _settings.CheckUpdates = CheckUpdatesBox.IsChecked == true;
         _settings.TrayCheckMinutes = trayMinutes;
         _settings.WatchdogSeconds = watchdog;
         _settings.PingRefreshMinutes = pingMinutes;
@@ -408,17 +426,21 @@ public partial class SettingsWindow : Window
         // Не спрашивали и галочку не трогали: вопрос при запуске остается. Иначе выбор в настройках и есть ответ
         if (_settings.CrowdConsent != null || CrowdBox.IsChecked == true) _settings.CrowdConsent = CrowdBox.IsChecked == true;
         if (_settings.CrowdSites != null || CrowdSitesBox.IsChecked == true) _settings.CrowdSites = CrowdSitesBox.IsChecked == true;
-        PrivacyGuard.Set(_settings.PrivacyMode, _settings.PrivacyHideWindows);
+        AppSettings target;
         try
         {
             SaveColors();
-            Storage.Save("settings.json", _settings);
+            // В самые свежие настройки переносится только то, что поменяли в окне: правки из палитры Ctrl+K и «Отменить»,
+            // сделанные пока окно было открыто, остаются (аудит P-10)
+            target = SettingsMerge.Apply(_opened, _settings, _current());
+            Storage.Save("settings.json", target);
         }
         catch (Exception ex)
         {
             ErrorText.Text = "Не удалось сохранить: " + ex.Message;
             return;
         }
+        PrivacyGuard.Set(target.PrivacyMode, target.PrivacyHideWindows);
         Saved = true;
         Close();
     }

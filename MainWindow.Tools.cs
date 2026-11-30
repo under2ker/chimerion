@@ -464,11 +464,19 @@ public partial class MainWindow
                 break;
             case "switch": await SwitchToBestAsync(); break;
             case "restore-network":
+                // Во время подключения или отключения возврат пошел бы параллельно с ним (аудит DNS-13)
+                if (_busyConn) { ShowToast("Подождите: идет подключение или отключение, вернуть настройки можно после него", "Warn"); break; }
+                _busyConn = true;
                 using (NetHistory.Because("возврат настроек после оборванного изменения"))
                 {
-                    try { await DnsSwitcher.RestoreAsync(Log); }
+                    try { await DnsSwitcher.RestoreAsync(Log); ConnectionChanged(); }
                     catch (OperationCanceledException) { Log("Настройки сети не возвращены: права администратора не выданы"); }
                     catch (Exception e) { Log("Не удалось вернуть настройки сети: " + e.Message); }
+                    finally
+                    {
+                        _busyConn = false;
+                        await RefreshConnectionAsync(); // плашка не должна показывать «Подключено» после отката
+                    }
                 }
                 break;
             case "update": CheckUpdate_Click(this, new RoutedEventArgs()); break;

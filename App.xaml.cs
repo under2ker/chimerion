@@ -70,6 +70,8 @@ public partial class App : Application
         }
         Dnex.Services.SupportTrace.Start();
         SupportTraceUi.Install();
+        // Аварийный сброс DNS и в папке данных: переживет удаление папки программы (аудит DNS-14)
+        Dnex.Services.ResetDnsCopy.Ensure(AppContext.BaseDirectory, Dnex.Services.Storage.Dir);
         Ui.ApplyMotionPreference(); // до первого окна: стили читают длительности при показе
         Ui.NameIconButtons();
         AppDomain.CurrentDomain.UnhandledException += (_, args) =>

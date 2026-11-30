@@ -273,7 +273,8 @@ public partial class MainWindow : Window
         {
             try
             {
-                var r = ClosePrompt.Ask(a == null ? null : Loc.T(a.Name), running, a?.ProxyListen != null);
+                var r = ClosePrompt.Ask(a == null ? null : Loc.T(a.Name), running, a?.ProxyListen != null,
+                    noFallback: a is { ProxyListen: not null, Split: false, ProxyFallback.Count: 0 });
                 if (r == MessageBoxResult.Cancel) { _exitRequested = false; return; }
                 _cts?.Cancel();
                 if (r == MessageBoxResult.No) _keepToolsOnExit = true;
@@ -408,7 +409,7 @@ public partial class MainWindow : Window
         if (_settingsOpen != null) { DnexDialog.Present(_settingsOpen); return; }
         var before = System.Text.Json.JsonSerializer.Serialize(_settings, Storage.Options); // для отмены
         var autoBefore = AutoStart.IsEnabled();
-        var w = new SettingsWindow(_settings);
+        var w = new SettingsWindow(() => _settings); // окно правит копию, а при сохранении берет самые свежие настройки (аудит P-10)
         DnexDialog.Remember(w, "Настройки");
         // Настройки открываются страницей главного окна: итог разбирается, когда раздел закрыли
         w.Closed += (_, _) => { _settingsOpen = null; AfterSettings(w, before, autoBefore); };

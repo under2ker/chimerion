@@ -192,6 +192,31 @@ public static class SettingsTransfer
     private static bool Same(PortableServer a, PortableServer b) =>
         (a.Primary ?? a.DohUrl ?? a.Name).Equals(b.Primary ?? b.DohUrl ?? b.Name, StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// Что файл ослабляет или меняет в защите по сравнению с текущими настройками: в вопросе перед импортом это видно
+    /// отдельными строками (аудит P-07). Одна строка на изменение: окно переводит строки по шаблонам.
+    /// </summary>
+    public static List<string> Weakens(PortableSettings p, AppSettings current)
+    {
+        var w = new List<string>();
+        if (p.AccountSafetyGuard == false && current.AccountSafetyGuard) w.Add("Файл выключит защиту аккаунтов");
+        if (p.CheckUpdates == false && current.CheckUpdates) w.Add("Файл выключит проверку обновлений");
+        if (p.PrivacyMode == false && current.PrivacyMode) w.Add("Файл выключит скрытие личных данных");
+        if (p.EgressCountry != null && !string.Equals(p.EgressCountry, current.EgressCountry, StringComparison.OrdinalIgnoreCase))
+            w.Add($"Файл сменит страну выхода на {p.EgressCountry}");
+        return w;
+    }
+
+    /// <summary>Сервер для вопроса перед импортом: название и адрес. У DoH только имя хоста: в пути бывает личный ключ.</summary>
+    public static string Describe(PortableServer f)
+    {
+        var addr = !string.IsNullOrEmpty(f.Primary)
+            ? f.Primary + (string.IsNullOrEmpty(f.Secondary) ? "" : ", " + f.Secondary)
+            : Uri.TryCreate(f.DohUrl, UriKind.Absolute, out var u) ? u.Host : "";
+        var name = string.IsNullOrWhiteSpace(f.Name) ? addr : f.Name.Trim();
+        return addr.Length == 0 || name == addr ? name : $"{name} ({addr})";
+    }
+
     /// <summary>Переносит безопасные поля в настройки. Возвращает, сколько значений применено.</summary>
     public static int Apply(PortableSettings p, AppSettings t)
     {

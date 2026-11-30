@@ -16,6 +16,13 @@ public sealed class DohUnavailableException() : InvalidOperationException("Windo
 /// <summary>Windows без системного DoH, а DoH-прокси программы не запустился: подключение невозможно.</summary>
 public sealed class DohRelayFailedException(string message) : InvalidOperationException(message);
 
+/// <summary>
+/// Запись о подключении или копия исходных DNS занята другой программой (антивирус, резервное копирование) и не прочитана.
+/// Сеть в этом случае не меняется: иначе DNS вернулись бы по пустой копии (аудит DNS-04).
+/// </summary>
+public sealed class StateFileBusyException() : IOException(
+    "Файл настроек DNS занят другой программой (антивирус или резервное копирование). Сеть не менялась, попробуйте еще раз через минуту");
+
 /// <summary>Смена DNS на активных адаптерах Windows через PowerShell (NetTCPIP / DnsClient).</summary>
 public static class DnsSwitcher
 {
@@ -38,6 +45,12 @@ public static class DnsSwitcher
     public static int Ipv6LeftOff => Ipv6OffFromFile().Count;
 
     public static bool BackupExists => File.Exists(Storage.PathOf(BackupFile));
+
+    /// <summary>
+    /// Запись о подключении есть, но последнее чтение не удалось из-за блокировки: GetActive вернул null не потому,
+    /// что подключения нет. Проверка после запуска в этом случае ничего не убирает (аудит DNS-04).
+    /// </summary>
+    public static bool ActiveUnread => File.Exists(Storage.PathOf(ActiveFile)) && Storage.IsUnread(ActiveFile);
 
     /// <summary>Копия без подключения: иначе следующее подключение вернуло бы при отключении устаревшие DNS.</summary>
     public static void DropStaleBackup()
@@ -394,7 +407,9 @@ public static class DnsSwitcher
         // Переход с сервера без IPv6 на сервер с IPv6: включаем IPv6 обратно до смены DNS, иначе его DNS не поставить
         // Выключенный раньше IPv6: из записи о подключении и из файла (если прошлый раз программу закрыли посередине)
         var prevV6 = (prev?.Ipv6Disabled ?? new()).Select(g => g.ToUpperInvariant()).Concat(Ipv6OffFromFile()).Distinct().ToList();
-        if (hasV6 && prevV6.Count > 0)
+        // DNS адаптеров не меняется («Два DNS» с «Не менять DNS системы»): выключать IPv6 незачем, и выключенный прошлым
+        // подключением включается сразу, а не только при полном отключении (аудит DNS-15)
+        if ((hasV6 || !touchAdapters) && prevV6.Count > 0)
         {
             sb.AppendLine($"foreach ($g in @({string.Join(",", prevV6.Select(PsQuote))})) {{");
             sb.AppendLine("""
@@ -582,6 +597,14 @@ public static class DnsSwitcher
         var path = Storage.PathOf(BackupFile);
         var backup = File.Exists(path) ? Storage.LoadOrCreate(BackupFile, () => new List<AdapterBackup>()) : new();
         var active = GetActive();
+        // Копия или запись о подключении заняты другой программой: вместо них пришли пустые значения. Возврат по ним сбросил бы
+        // статический DNS на автоматический и удалил бы настоящую копию, поэтому сеть не трогаем (аудит DNS-04)
+        if ((File.Exists(path) && Storage.IsUnread(BackupFile)) || ActiveUnread)
+        {
+            log("Файл настроек DNS занят другой программой: отключение отложено, сеть не менялась");
+            NetHistory.Add("Отключение отложено", "файл настроек DNS занят другой программой, сеть не менялась");
+            throw new StateFileBusyException();
+        }
 
         static string Q(string v) => PsQuote(v);
         static IEnumerable<string> Ips(string? v) => (v ?? "").Split(new[] { ',', ' ' }, StringSplitOptions.RemoveEmptyEntries)
@@ -893,7 +916,11 @@ public static class DnsSwitcher
     {
         var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(scriptBytes));
         var sf = PsEscape(scriptFile);
+        // Модули (NetAdapter, DnsClient, NetTCPIP...) только из системной папки: по умолчанию PowerShell сначала ищет их
+        // в «Документах» пользователя, и подложенный туда модуль получил бы права администратора (аудит DNS-12).
+        // Путь от GetFolderPath, а не от $env:windir: переменные среды пользователь может переопределить без прав
         var check =
+            "  $env:PSModulePath = [IO.Path]::Combine([Environment]::GetFolderPath('System'), 'WindowsPowerShell\\v1.0\\Modules')\n" +
             $"  $b = [IO.File]::ReadAllBytes('{sf}')\n" +
             "  $h = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($b)).Replace('-', '')\n" +
             $"  if ($h -ne '{hash}') {{ throw 'файл скрипта изменен до запуска, выполнение отменено' }}\n" +

@@ -876,6 +876,27 @@ public class DnsScenarioTests
     }
 
     [Fact]
+    public async Task Split_without_changing_system_dns_turns_ipv6_back_on()
+    {
+        // Аудит DNS-15: обычное подключение выключило IPv6, потом «Два DNS» с «Не менять DNS системы» адаптеры не трогает,
+        // и выключенный IPv6 больше не нужен до полного отключения
+        using var sim = new NetSim(OneEthernet(a => a.dns6 = new() { "fd00::1" }));
+        var (log, write) = NewLog();
+        await DnsSwitcher.ApplyAsync(Server, new AppSettings(), write);
+        Assert.False(sim["Sim-Ethernet"].v6);
+
+        var st = new AppSettings();
+        st.SplitDns.Enabled = true; // общего DNS нет: DNS адаптеров не меняется
+        await DnsSwitcher.ApplyAsync(Server, st, write);
+        Assert.True(sim["Sim-Ethernet"].v6);
+        Assert.Empty(DnsSwitcher.GetActive()!.Ipv6Disabled);
+        Assert.Contains(log, l => l.Contains("IPv6 включен обратно"));
+
+        await DnsSwitcher.RestoreAsync(write);
+        Assert.True(sim["Sim-Ethernet"].v6);
+    }
+
+    [Fact]
     public async Task Ipv6_that_would_not_turn_back_on_is_reported_and_retried()
     {
         using var sim = new NetSim(OneEthernet(a => a.dns6 = new() { "fd00::1" }));

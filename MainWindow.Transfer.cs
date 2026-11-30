@@ -53,9 +53,20 @@ public partial class MainWindow
         var toMark = plan.Favorites.Where(f => byKey.TryGetValue(KeyOf(f), out var s) && !s.IsFavorite).ToList();
         var toAdd = plan.Favorites.Where(f => !byKey.ContainsKey(KeyOf(f))).ToList();
         var lines = new List<string> { $"Настроек будет применено: {plan.SettingsCount}", $"Избранных: отметить уже известных {toMark.Count}, добавить новых {toAdd.Count}" };
+        // Какие именно серверы станут избранными: через избранные при автозамене пойдут запросы нейросетей (аудит P-07)
+        const int shown = 8;
+        if (toAdd.Count > 0)
+        {
+            lines.Add("Новые серверы (станут избранными, проверьте, что знаете их):");
+            lines.AddRange(toAdd.Take(shown).Select(f => "• " + SettingsTransfer.Describe(f)));
+            if (toAdd.Count > shown) lines.Add($"• и еще {toAdd.Count - shown}");
+        }
+        var weakens = SettingsTransfer.Weakens(plan.Settings, _settings);
+        lines.AddRange(weakens);
         if (plan.Skipped.Count > 0) lines.Add("Пропущено: " + string.Join("; ", plan.Skipped.Take(4)));
         lines.Add("Cookie, источники поиска, «Два DNS» и согласие на общую карту не меняются. Импорт можно отменить кнопкой «Отменить».");
-        if (!DnexDialog.Ask("Импортировать настройки?", string.Join("\n", lines), "Импортировать", "Отмена", DialogKind.Info, false, "Импорт")) return;
+        var kind = weakens.Count > 0 || toAdd.Count > 0 ? DialogKind.Warn : DialogKind.Info;
+        if (!DnexDialog.Ask("Импортировать настройки?", string.Join("\n", lines), "Импортировать", "Отмена", kind, false, "Импорт")) return;
 
         var before = System.Text.Json.JsonSerializer.Serialize(_settings, Storage.Options);
         var marked = toMark.Select(f => byKey[KeyOf(f)]).ToList();

@@ -109,6 +109,16 @@ public static class Storage
     private static readonly HashSet<string> Unread = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
+    /// Последнее чтение файла не удалось из-за блокировки: LoadOrCreate вернул значения по умолчанию, а не настоящие данные.
+    /// По такому «пусто» нельзя менять сеть (аудит DNS-04).
+    /// </summary>
+    public static bool IsUnread(string file)
+    {
+        var path = PathOf(file);
+        lock (Unread) return Unread.Contains(path);
+    }
+
+    /// <summary>
     /// Файлы из Unread, которые уже освободились и о которых программу попросили перечитать (Reread). Запрет записи
     /// снимается только настоящим чтением (LoadOrCreate): раньше он снимался при первой записи после блокировки,
     /// и следующая запись затирала список серверов значениями по умолчанию из памяти (аудит P-02).

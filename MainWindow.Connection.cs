@@ -82,6 +82,36 @@ public partial class MainWindow
     /// <summary>Копия данных для тестов и снимков (DNEX_NO_AUTORESTORE=1): программа сама DNS этого компьютера не меняет.</summary>
     private static bool NoAutoDns => Environment.GetEnvironmentVariable("DNEX_NO_AUTORESTORE") == "1";
 
+    /// <summary>
+    /// Переключение на s упало в самом скрипте, DNS вернулся к исходному: один раз подключаем прежний сервер и говорим,
+    /// что произошло. Не вышло: остаемся отключенными, как раньше, но тоже с понятным сообщением (аудит DNS-16).
+    /// </summary>
+    private async Task ReturnPreviousAfterFailedSwitchAsync(DnsServer s, DnsServer prevServer, bool auto)
+    {
+        Log($"Переключиться на «{s.DisplayName}» не удалось, DNS вернулся к исходному. Возвращаю прежний сервер «{prevServer.DisplayName}»");
+        try
+        {
+            var prevBackup = BackupOk ? ConnectionMonitor.Backup(_servers.Where(Usable), prevServer, SafetyFit) : null;
+            await DnsSwitcher.ApplyAsync(prevServer, _settings, Log, prevBackup);
+            Log($"Прежний сервер «{prevServer.DisplayName}» возвращен");
+            ShowToast($"Переключиться на «{s.DisplayName}» не удалось, вернул «{prevServer.DisplayName}»", "Warn");
+            if (!auto)
+                DnexDialog.Show("Переключиться не удалось",
+                    $"Подключиться к «{s.DisplayName}» не получилось из-за ошибки Windows при смене DNS (подробности в журнале). Подключение к «{prevServer.DisplayName}» возвращено, все работает как раньше.",
+                    DialogKind.Warn, "Подключение");
+        }
+        catch (Exception re)
+        {
+            if (re is UacDeclinedException) _uacDeclined = true;
+            Log("Вернуть прежний сервер не удалось: " + re.Message);
+            ShowToast("Переключиться не удалось, DNS вернулся к исходному. Нажмите «Подключить»", "Bad");
+            if (!auto)
+                DnexDialog.Show("Переключиться не удалось",
+                    $"Подключиться к «{s.DisplayName}» не получилось, и вернуть «{prevServer.DisplayName}» тоже не вышло (подробности в журнале). DNS вернулся к исходным настройкам: интернет работает, но Smart DNS сейчас выключен. Нажмите «Подключить», чтобы попробовать снова.",
+                    DialogKind.Warn, "Подключение");
+        }
+    }
+
     private async Task<bool> ConnectToAsync(DnsServer s, bool auto = false)
     {
         // К рекламной строке подключиться нельзя: вместо этого описание и где купить. Автоматика ее не выбирает
@@ -103,6 +133,12 @@ public partial class MainWindow
             !DnexDialog.Ask("Работает VPN", $"Включен {string.Join(", ", vpnsNow)}. Пока он работает, запросы идут через него, " +
                 "и DNS из CHIMERION, скорее всего, не будет действовать. Лучше сначала выключить VPN.", "Подключить все равно", windowTitle: "Подключение"))
             return false;
+        // Пока окно про VPN было открыто, сторож мог сам начать подключение: второе пошло бы параллельно с ним (аудит DNS-13)
+        if (_busyConn)
+        {
+            ShowToast("Подождите: идет подключение", "Warn");
+            return false;
+        }
         bool connected = false;
         // Для отмены: к какому серверу было подключение до этого (если было)
         var prevActive = DnsSwitcher.GetActive();
@@ -220,7 +256,14 @@ public partial class MainWindow
             Log(auto ? "Права администратора не выданы: подключение не возвращено. Нажмите «Подключить», когда будет удобно"
                      : "Права администратора не выданы: DNS не изменен");
         }
-        catch (Exception ex) { Log("Ошибка подключения: " + ex.Message); }
+        catch (Exception ex)
+        {
+            Log("Ошибка подключения: " + ex.Message);
+            // Смена сервера упала в самом скрипте: ApplyAsync вернул исходные DNS, и Smart DNS не осталось вовсе.
+            // Один раз возвращаем прежний сервер, как в ветке «сайты не открываются» (аудит DNS-16)
+            if (prevServer != null && prevServer.Id != s.Id && DnsSwitcher.GetActive() == null)
+                await ReturnPreviousAfterFailedSwitchAsync(s, prevServer, auto);
+        }
         finally
         {
             _busyConn = false;
@@ -340,6 +383,8 @@ public partial class MainWindow
             _disconnectFailed = true;
             ShowToast(ex is UacDeclinedException
                 ? "Права администратора не выданы: DNS остался прежним. Нажмите «Отключить» еще раз и разрешите изменения"
+                : ex is StateFileBusyException
+                ? "Файл настроек DNS занят другой программой, сеть не менялась. Нажмите «Отключить» еще раз через минуту"
                 : "Отключиться не удалось, подробности в журнале. Если повторное отключение не поможет, запустите reset-dns.cmd рядом с программой", "Bad");
         }
         finally
@@ -430,15 +475,40 @@ public partial class MainWindow
     private async Task CheckStartupStateAsync()
     {
         if (NoAutoDns) return;
+        var issues = await InspectStartupAsync(0);
+        // Прежний посредник DoH (отдельный процесс через Планировщик) заменен прокси внутри программы: его задания,
+        // процессы и файлы больше не нужны. Подключение через него переводит на прокси EnsureConnectionAfterStartAsync
+        await LegacyRelayCleanup.RunAsync(Log);
+        if (issues.Any(StartupCheck.NeedsRestore)) ShowToast("Прошлый запуск оборвался: верните настройки сети в «Диагностике»", "Warn");
+    }
+
+    /// <summary>Сколько раз повторять проверку после запуска, пока запись о подключении занята другой программой.</summary>
+    private const int StartupBusyRetries = 5;
+
+    private async Task<List<StartupIssue>> InspectStartupAsync(int attempt)
+    {
         var issues = await Task.Run(() => StartupCheck.Inspect(StartupCheck.Current(_tools)));
         foreach (var issue in issues)
         {
             if (issue == StartupIssue.StaleBackup) { DnsSwitcher.DropStaleBackup(); Log("Устаревшая копия настроек DNS убрана"); }
             else Log($"После запуска: {StartupCheck.Describe(issue)}");
         }
-        // Прежний посредник DoH (отдельный процесс через Планировщик) заменен прокси внутри программы: его задания,
-        // процессы и файлы больше не нужны. Подключение через него переводит на прокси EnsureConnectionAfterStartAsync
-        await LegacyRelayCleanup.RunAsync(Log);
+        // Запись о подключении занята (антивирус, резервное копирование при загрузке): следы не проверялись, сеть не менялась.
+        // Повтор через минуту, когда файл скорее всего освободится (аудит DNS-04)
+        if (DnsSwitcher.ActiveUnread)
+        {
+            var again = attempt < StartupBusyRetries;
+            Log("Файл подключения занят другой программой: следы прошлого запуска не проверялись, сеть не менялась" +
+                (again ? ". Повторю через минуту" : ""));
+            if (again) _ = RetryStartupInspectAsync(attempt + 1);
+        }
+        return issues;
+    }
+
+    private async Task RetryStartupInspectAsync(int attempt)
+    {
+        await Task.Delay(TimeSpan.FromMinutes(1));
+        var issues = await InspectStartupAsync(attempt);
         if (issues.Any(StartupCheck.NeedsRestore)) ShowToast("Прошлый запуск оборвался: верните настройки сети в «Диагностике»", "Warn");
     }
 

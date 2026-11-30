@@ -42,7 +42,9 @@ public static class StartupCheck
     public static StartupState Current(IEnumerable<Tool> tools)
     {
         var zapret = tools.OfType<ZapretTool>().FirstOrDefault();
-        return new StartupState(DnsSwitcher.GetActive() != null, DnsSwitcher.Ipv6LeftOff, DnsSwitcher.BackupExists, SplitDns.RulesPresent(),
+        // Запись о подключении занята другой программой: считаем, что подключение есть, и ничего не убираем (аудит DNS-04)
+        var connected = DnsSwitcher.GetActive() != null || DnsSwitcher.ActiveUnread;
+        return new StartupState(connected, DnsSwitcher.Ipv6LeftOff, DnsSwitcher.BackupExists, SplitDns.RulesPresent(),
             zapret?.IsRunning() == true, zapret?.State.Enabled == true);
     }
 }
