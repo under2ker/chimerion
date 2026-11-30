@@ -271,7 +271,8 @@ public partial class MainWindow
             int purged = _purgeTotal - purgeStart;
             if (added.Count > 0 || purged > 0)
                 ShowToast($"Найдено {added.Count} новых, убрано {purged} нерабочих");
-            loadResult = added.Count > 0 ? $"Найдено новых: {added.Count}" : "Новых серверов нет";
+            // Сообщение выше и есть итог поиска: облачко не повторяет его второй строкой
+            loadResult = added.Count > 0 || purged > 0 ? null : "Новых серверов нет";
         }
         catch (OperationCanceledException) { Log("Поиск остановлен"); (loadResult, loadKind) = ("Поиск остановлен", LoadResult.Cancel); }
         catch (Exception) { (loadResult, loadKind) = ("Поиск прервался", LoadResult.Bad); throw; }
@@ -345,8 +346,7 @@ public partial class MainWindow
             Grid_SelectionChanged(ServerGrid, null!);
             ShowToast(picked.Count == 1 ? $"{picked[0].ShortName}: {picked[0].SpeedSummary}" : $"Скорость DNS измерена у {picked.Count} серверов, итоги в журнале",
                 picked.All(p => p.SpeedMs != null) ? "Ok" : "Warn");
-            load.Done(picked.Count == 1 && picked[0].SpeedMs is { } ms ? $"{picked[0].ShortName}: {ms:0} мс" : "Скорость DNS измерена",
-                picked.All(p => p.SpeedMs != null) ? LoadResult.Ok : LoadResult.Warn);
+            load.Done(); // итог уже в сообщении выше: облачко покажет его, не повторяя
         }
         finally { _speedBusy = false; ProgressText.Text = ""; }
     }
@@ -429,18 +429,24 @@ public partial class MainWindow
             }
         }
         catch (OperationCanceledException) { Log("Проверка остановлена"); stopped = true; }
+        catch { load?.Done("Проверка прервалась", LoadResult.Bad); throw; } // облачко не остается висеть
         finally
         {
             EndWork();
-            int ok = list.Count(s => s.Status is ServerStatus.Ok or ServerStatus.Partial);
-            if (stopped) load?.Done("Проверка остановлена", LoadResult.Cancel);
-            else if (list.Count == 1) load?.Done(ok == 1 ? "Сервер работает" : "Сервер не ответил", ok == 1 ? LoadResult.Ok : LoadResult.Bad);
-            else load?.Done($"Работают {ok} из {list.Count}", ok > 0 ? LoadResult.Ok : LoadResult.Bad);
         }
+        int ok =list.Count(s => s.Status is ServerStatus.Ok or ServerStatus.Partial);
+        var (doneText, doneKind) = stopped ? ("Проверка остановлена", LoadResult.Cancel)
+            : list.Count == 1 ? (ok == 1 ? "Сервер работает" : "Сервер не ответил", ok == 1 ? LoadResult.Ok : LoadResult.Bad)
+            : ($"Работают {ok} из {list.Count}", ok > 0 ? LoadResult.Ok : LoadResult.Bad);
         // Проверка одного сервиса выстраивает список по нему, полная и глубокая — для всех сервисов
         var focus = opt.Only is { Count: 1 } only ? only.First() : null;
-        if (focus != _rankFor) SetRankFocus(focus);
-        await FinishChecksAsync(list, before, opt.Only);
+        // Итог в облачке — после автоочистки: сначала «Убрано нерабочих серверов» с отменой, затем итог проверки
+        try
+        {
+            if (focus != _rankFor) SetRankFocus(focus);
+            await FinishChecksAsync(list, before, opt.Only);
+        }
+        finally { load?.Done(doneText, doneKind); }
         if (focus != null)
         {
             // Наверх списка — лучший для этого сервиса

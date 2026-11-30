@@ -11,7 +11,7 @@ namespace Dnex.Controls;
 
 /// <summary>Что показывает облачко: этап работы или итог.</summary>
 public sealed record CloudContent(string Title, string? Short = null, string? Detail = null, int Done = 0, int Total = 0,
-    double? Fraction = null, LoadResult? Result = null)
+    double? Fraction = null, LoadResult? Result = null, string? ActionText = null)
 {
     /// <summary>Измеримый ход работы: «8 из 24» или «42%». Без него счетчик и полоса не показываются.</summary>
     public string? Counter => Total > 0 ? $"{Math.Clamp(Done, 0, Total)} из {Total}"
@@ -51,6 +51,10 @@ public sealed class StatusCloud : Border
     private double _markSize;
 
     public CloudContent? Content { get; private set; }
+    /// <summary>Нажата кнопка действия («Отменить») или крестик «Скрыть» у сообщения с отменой.</summary>
+    public event Action? ActionClicked, CloseClicked;
+    private Border? _timeFill;
+    private TextBlock? _seconds;
     public string Look => _look;
     public string Motion => _motion;
     /// <summary>Знак анимирован (для тестов: при выключенных эффектах Windows он статичен).</summary>
@@ -140,6 +144,10 @@ public sealed class StatusCloud : Border
     {
         var prev = Content;
         Content = c;
+        // Сообщение с отменой шире фиксированных 280 px видов «С пояснением» и «С прогрессом»: в нем кнопки
+        Width = c.ActionText == null && _look is Detailed or Progress ? 280 : double.NaN;
+        _copy.MaxWidth = c.ActionText != null ? 640 : _look is Detailed or Progress ? 280 - 14 - 16 - 2 - _markSize - 10 : 520;
+        IsHitTestVisible = c.ActionText != null; // нажимается только сообщение с кнопкой, ход работы щелчки пропускает
         bool fade = prev != null && Visibility == Visibility.Visible && (prev.Title != c.Title || prev.Result != c.Result);
         _copy.Content = BuildCopy(c);
         System.Windows.Automation.AutomationProperties.SetName(this, Loc.T(c.Title) + (c.Counter is { } n ? " " + n : ""));
@@ -155,6 +163,8 @@ public sealed class StatusCloud : Border
 
     private FrameworkElement BuildCopy(CloudContent c)
     {
+        _timeFill = null; _seconds = null;
+        if (c.ActionText != null) return BuildAction(c);
         var title = new TextBlock
         {
             Text = _look == Compact && c.Result == null ? c.Short ?? c.Title : c.Title,
@@ -224,6 +234,75 @@ public sealed class StatusCloud : Border
                 return row;
             }
         }
+    }
+
+    /// <summary>Сообщение о сделанном с кнопкой отмены (бывшая панель «Отменить» внизу окна): текст, секунды, кнопки и убывающая полоса.</summary>
+    private FrameworkElement BuildAction(CloudContent c)
+    {
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        for (int i = 0; i < 3; i++) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.RowDefinitions.Add(new RowDefinition());
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        text.Children.Add(new TextBlock { Text = c.Title, FontWeight = FontWeights.Medium, TextTrimming = TextTrimming.CharacterEllipsis });
+        if (!string.IsNullOrWhiteSpace(c.Detail))
+        {
+            var d = new TextBlock { Text = c.Detail, FontSize = 12, TextWrapping = TextWrapping.Wrap, MaxWidth = 420, Margin = new Thickness(0, 1, 0, 0) };
+            d.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            text.Children.Add(d);
+        }
+        grid.Children.Add(text);
+        _seconds = new TextBlock { FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 8, 0) };
+        _seconds.Typography.NumeralAlignment = FontNumeralAlignment.Tabular;
+        _seconds.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        Grid.SetColumn(_seconds, 1);
+        grid.Children.Add(_seconds);
+        var act = new Button { Content = c.ActionText, MinHeight = 28, Padding = new Thickness(12, 4, 12, 4), Margin = new Thickness(0), VerticalAlignment = VerticalAlignment.Center };
+        act.SetResourceReference(StyleProperty, "Strong");
+        act.Click += (_, _) => ActionClicked?.Invoke();
+        Grid.SetColumn(act, 2);
+        grid.Children.Add(act);
+        var close = new Button { MinHeight = 28, Padding = new Thickness(8, 4, 8, 4), Margin = new Thickness(2, 0, -4, 0), VerticalAlignment = VerticalAlignment.Center, ToolTip = Loc.T("Скрыть") };
+        close.SetResourceReference(StyleProperty, "Ghost");
+        close.Content = new Icon { Kind = "x", Size = 12 };
+        System.Windows.Automation.AutomationProperties.SetName(close, Loc.T("Скрыть"));
+        close.Click += (_, _) => CloseClicked?.Invoke();
+        Grid.SetColumn(close, 3);
+        grid.Children.Add(close);
+        // Сколько осталось до конца отмены: полоса убывает, как в прежней панели
+        var track = new Border { Height = 2, CornerRadius = new CornerRadius(1), Margin = new Thickness(0, 7, 0, 0), ClipToBounds = true };
+        track.SetResourceReference(BackgroundProperty, "Border");
+        _timeFill = new Border { CornerRadius = new CornerRadius(1), RenderTransformOrigin = new Point(0, .5), RenderTransform = new ScaleTransform(1, 1) };
+        _timeFill.SetResourceReference(BackgroundProperty, "Accent");
+        track.Child = _timeFill;
+        Grid.SetRow(track, 1);
+        Grid.SetColumnSpan(track, 4);
+        grid.Children.Add(track);
+        return grid;
+    }
+
+    /// <summary>Отсчет сообщения с отменой: полоса от доли share до нуля за left.</summary>
+    internal void Countdown(double share, TimeSpan left)
+    {
+        if (_timeFill?.RenderTransform is not ScaleTransform s) return;
+        s.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+        s.ScaleX = share;
+        if (Ui.Animate && left > TimeSpan.Zero) s.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(share, 0, new Duration(left)));
+        SetSeconds(left);
+    }
+
+    /// <summary>Отсчет на паузе (мышь над сообщением): полоса стоит.</summary>
+    internal void PauseCountdown(double share)
+    {
+        if (_timeFill?.RenderTransform is not ScaleTransform s) return;
+        s.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+        s.ScaleX = share;
+    }
+
+    internal void SetSeconds(TimeSpan left)
+    {
+        if (_seconds != null) _seconds.Text = $"{Math.Max(0, Math.Ceiling(left.TotalSeconds))} с";
     }
 
     /// <summary>Итог: вместо знака значок с мягким «щелчком» (галочка, предупреждение или крестик).</summary>

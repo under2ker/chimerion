@@ -240,7 +240,9 @@ public partial class MainWindow
                 // Снимок «после» (пошел ли трафик ИИ через Smart DNS) идет в фоне: интернет уже работает, и ждать
                 // его, держа переключатель занятым, незачем. Главная пока показывает «Проверяю…»
                 _ = AfterChangeProbeAsync("После подключения", connected: true);
-                ShowToast($"Подключено · {s.DisplayName}\n{RestartHint}");
+                // Если дальше будет отмена («Подключено к …» с кнопкой «Отменить»), то же сообщение второй раз не нужно
+                bool undoFollows = !auto && (prevServer != null && prevServer != s || prevActive == null);
+                if (!undoFollows) ShowToast($"Подключено · {s.DisplayName}\n{RestartHint}");
                 Log(RestartHint);
                 connected = true;
                 (loadResult, loadKind) = ("Защита включена", LoadResult.Ok);
@@ -340,7 +342,7 @@ public partial class MainWindow
         if (_busyConn) { ShowToast("Подождите: идет подключение, отключиться можно после него", "Warn"); return; }
         var active = DnsSwitcher.GetActive();
         var srv = active == null ? null : _servers.FirstOrDefault(x => x.Id == active.ServerId);
-        if (await DisconnectAsync("по запросу") && srv != null)
+        if (await DisconnectAsync("по запросу", announce: srv == null) && srv != null)
             OfferUndo($"Отключено от {srv.DisplayName}", hint: RestartHint, undo: async () =>
             {
                 if (DnsSwitcher.GetActive() != null) { Log("Отмена не выполнена: подключение уже изменилось"); return; }
@@ -361,7 +363,8 @@ public partial class MainWindow
     /// только возврат DNS, без проверок. Возвращает true, если исходные DNS восстановлены.
     /// </summary>
     /// <param name="userWaits">Отключение ждет человек: видно облачко загрузки (замена сервера сторожем идет сама).</param>
-    private async Task<bool> DisconnectAsync(string reason, bool probe = true, bool userWaits = true)
+    /// <param name="announce">Сообщить «Отключено»; false, когда следом идет сообщение с отменой «Отключено от …».</param>
+    private async Task<bool> DisconnectAsync(string reason, bool probe = true, bool userWaits = true, bool announce = true)
     {
         if (_busyConn) return false;
         _busyConn = true;
@@ -392,7 +395,7 @@ public partial class MainWindow
                     "Дополнительные сетевые параметры → адаптер → Свойства → «IP версии 6 (TCP/IPv6)». CHIMERION попробует снова при следующем отключении");
                 ShowToast($"IPv6 не включился обратно ({names}): как включить вручную, написано в журнале", "Warn");
             }
-            ShowToast($"Отключено\n{RestartHint}", "Idle");
+            if (announce) ShowToast($"Отключено\n{RestartHint}", "Idle");
             Log(RestartHint);
             if (probe)
             {
@@ -843,9 +846,33 @@ public partial class MainWindow
     /// Отменить можно кнопкой или Ctrl+Z. Новое действие заменяет предыдущее. Уведомление справа внизу при этом
     /// не показывается, чтобы внизу не висели две панели.
     /// </summary>
+    /// <summary>Сообщение с отменой в облачке загрузки (заменило панель «Отменить» внизу окна).</summary>
+    private CloudNotice? _undoNotice;
+
     private void OfferUndo(string text, Func<Task> undo, string? hint = null)
     {
+        _undoNotice?.Close();
+        _undoNotice = null;
         _undo = undo;
+        HideToast();
+        // Одна плашка внизу: отмена с отсчетом идет в облачко. Если там идет действие, отмена покажется сразу после него,
+        // перед итогом. Отменить можно и кнопкой, и Ctrl+Z, пока идет отсчет; под мышью отсчет стоит
+        CloudNotice? notice = null;
+        notice = Loading.Offer(this, text, hint, "Отменить", UndoTime,
+            onAction: () =>
+            {
+                if (_busyConn) { Log("Отменить можно после окончания подключения или отключения"); return false; }
+                _ = RunUndoAsync();
+                return true;
+            },
+            onEnd: () => { if (_undoNotice == notice) { _undoNotice = null; _undo = null; } });
+        if (notice != null)
+        {
+            _undoNotice = notice;
+            _undoTimer.Stop();
+            UndoBar.Visibility = Visibility.Collapsed;
+            return;
+        }
         UndoText.Text = text;
         SetUndoHint(hint);
         HideToast();
@@ -898,6 +925,8 @@ public partial class MainWindow
 
     private void HideUndo()
     {
+        _undoNotice?.Close();
+        _undoNotice = null;
         _undo = null;
         _undoPaused = false;
         _undoTimer.Stop();

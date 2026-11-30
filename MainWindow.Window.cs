@@ -573,6 +573,18 @@ public partial class MainWindow
                 colorKey == "Bad" ? System.Windows.Forms.ToolTipIcon.Error : System.Windows.Forms.ToolTipIcon.Warning);
             return;
         }
+        // Внизу одна плашка: если в облачке отмена, уведомление становится ее второй строкой
+        if (_undo != null && _undoNotice != null && Services.Loading.NoticeOf(this) == _undoNotice)
+        {
+            _undoNotice.SetDetail(text.Replace("\n", " · "));
+            return;
+        }
+        // Облачко занято действием или его итогом: сообщение встает в него (перед итогом), а не второй плашкой рядом
+        if (Services.Loading.Note(this, text.Replace("\n", " · "), colorKey switch { "Warn" => LoadResult.Warn, "Bad" => LoadResult.Bad, _ => LoadResult.Ok }))
+        {
+            HideToast();
+            return;
+        }
         // Внизу одна панель: если видна отмена, уведомление становится ее второй строкой
         if (_undo != null && UndoBar.Visibility == Visibility.Visible)
         {

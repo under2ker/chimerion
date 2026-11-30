@@ -129,9 +129,20 @@ public static class Loading
         if (Hosts.TryGetValue(w, out var h)) h.Reconfigure();
     }
 
+    /// <summary>
+    /// Сообщение о сделанном в облачке окна, если оно сейчас занято действием или итогом (одна плашка вместо двух).
+    /// false: облачко свободно, сообщение показывается по-старому.
+    /// </summary>
+    public static bool Note(Window w, string text, LoadResult kind = LoadResult.Ok) => HostFor(w) is { } h && h.Note(text, kind);
+
+    /// <summary>Сообщение с кнопкой («Отменить») и отсчетом в облачке окна. null: окна нет, показать по-старому.</summary>
+    public static CloudNotice? Offer(Window w, string text, string? detail, string actionText, TimeSpan time, Func<bool> onAction, Action? onEnd = null) =>
+        HostFor(w)?.Offer(text, detail, actionText, time, onAction, onEnd);
+
     /// <summary>Облачко окна (для тестов и снимков).</summary>
     internal static StatusCloud? CloudOf(Window w) => Hosts.TryGetValue(w, out var h) ? h.Cloud : null;
     internal static bool IsShown(Window w) => Hosts.TryGetValue(w, out var h) && h.Shown;
+    internal static CloudNotice? NoticeOf(Window w) => Hosts.TryGetValue(w, out var h) ? h.Current : null;
 }
 
 /// <summary>Одно действие с облачком. Методы можно вызывать из любого потока.</summary>
@@ -196,19 +207,54 @@ public sealed class LoadingOp : IDisposable
     public void Dispose() => Done();
 }
 
-/// <summary>Облачко одного окна: слой поверх содержимого окна, очередь действий, анимации появления и ухода.</summary>
+/// <summary>
+/// Сообщение в облачке после действия: итог, сообщение о сделанном («Убрано нерабочих серверов: 5») или сообщение
+/// с кнопкой отмены и отсчетом (бывшая панель «Отменить» внизу окна).
+/// </summary>
+public sealed class CloudNotice
+{
+    internal readonly CloudHost Host;
+    internal CloudContent Content;
+    internal readonly TimeSpan Total;
+    internal TimeSpan Left;
+    internal readonly bool IsResult;
+    internal readonly Func<bool>? OnAction;
+    internal readonly Action? OnEnd;
+    internal bool HasAction => OnAction != null;
+
+    internal CloudNotice(CloudHost host, CloudContent content, TimeSpan time, bool isResult, Func<bool>? onAction = null, Action? onEnd = null)
+    {
+        Host = host; Content = content; Total = Left = time; IsResult = isResult; OnAction = onAction; OnEnd = onEnd;
+    }
+
+    /// <summary>Убрать сообщение (отмена больше не нужна). OnEnd при этом не вызывается.</summary>
+    public void Close() => Host.Close(this);
+
+    /// <summary>Вторая строка сообщения (подсказка или свежее уведомление поверх отмены).</summary>
+    public void SetDetail(string? detail) => Host.SetDetail(this, detail);
+}
+
+/// <summary>
+/// Облачко одного окна: слой поверх содержимого окна, очередь действий, анимации появления и ухода.
+/// После действий облачко по очереди показывает сообщения о сделанном, затем итог; пока идет действие, они ждут.
+/// </summary>
 internal sealed class CloudHost
 {
     private readonly FrameworkElement? _area;
     private readonly Window? _window;
     private readonly Func<(string Look, string Motion, bool Results)> _prefs;
     private readonly List<LoadingOp> _ops = new();
-    private readonly DispatcherTimer _resultTimer;
+    private readonly List<CloudNotice> _queue = new();
+    private readonly DispatcherTimer _resultTimer, _secondsTimer;
     private CloudAdorner? _adorner;
     private LoadingOp? _shownOp;
-    private bool _showingResult;
+    private CloudNotice? _current;
+    private DateTime _currentEnds;
+    private bool _paused;
     public StatusCloud Cloud { get; } = new() { Visibility = Visibility.Hidden };
     public bool Shown { get; private set; }
+    /// <summary>Сейчас на экране сообщение (итог или отмена), а не ход работы.</summary>
+    internal CloudNotice? Current => _current;
 
     private readonly TranslateTransform _lift = new(0, 10);
     private readonly ScaleTransform _scale = new(.985, .985);
@@ -231,8 +277,15 @@ internal sealed class CloudHost
         Cloud.RenderTransformOrigin = new Point(.5, 1);
         Cloud.Opacity = 0;
         _resultTimer = new DispatcherTimer(DispatcherPriority.Normal, dispatcher) { Interval = Loading.ResultTime };
-        _resultTimer.Tick += (_, _) => { _resultTimer.Stop(); _showingResult = false; Refresh(); };
-        if (w != null) w.Closed += (_, _) => { _resultTimer.Stop(); Cloud.StopMark(); };
+        _resultTimer.Tick += (_, _) => { EndCurrent(true); Refresh(); };
+        _secondsTimer = new DispatcherTimer(DispatcherPriority.Normal, dispatcher) { Interval = TimeSpan.FromMilliseconds(250) };
+        _secondsTimer.Tick += (_, _) => Cloud.SetSeconds(_currentEnds - DateTime.Now);
+        Cloud.ActionClicked += OnAction;
+        Cloud.CloseClicked += () => { if (_current?.HasAction == true) { EndCurrent(true); Refresh(); } };
+        // Под мышью отсчет отмены стоит: можно спокойно прочитать и нажать (как у прежней панели)
+        Cloud.MouseEnter += (_, _) => Pause(true);
+        Cloud.MouseLeave += (_, _) => Pause(false);
+        if (w != null) w.Closed += (_, _) => { _resultTimer.Stop(); _secondsTimer.Stop(); Cloud.StopMark(); };
     }
 
     public void Relayout() => _adorner?.InvalidateArrange();
@@ -261,29 +314,103 @@ internal sealed class CloudHost
 
     public void Changed(LoadingOp op)
     {
-        if (op == _shownOp && !_showingResult) Cloud.Render(op.Content);
+        if (op == _shownOp && _current == null) Render(op.Content);
     }
 
     public void Finish(LoadingOp op, string? result, LoadResult kind)
     {
         bool wasVisible = op == _shownOp && Shown;
         _ops.Remove(op);
-        var next = Active();
-        // Итог показывается, только если облачко этого действия было на экране и других действий нет:
-        // иначе итог одного действия закрывал бы ход другого
-        if (wasVisible && next == null && _prefs().Results && !string.IsNullOrEmpty(result))
+        // Итог показывается, только если облачко этого действия было на экране; при других идущих действиях он ждет
+        // их окончания в очереди, после сообщений о сделанном
+        // Сообщение о сделанном уже говорит то же самое («Новых серверов нет: …»): итог не повторяется
+        bool said = !string.IsNullOrEmpty(result) && _queue.Append(_current).Any(n => n is { IsResult: false, HasAction: false }
+            && n.Content.Title.Contains(result!, StringComparison.OrdinalIgnoreCase));
+        // Другие действия еще идут: итог этого не показывается, иначе он закрыл бы их ход (как и раньше)
+        if (wasVisible && Active() == null && _prefs().Results && !string.IsNullOrEmpty(result) && !said && !_queue.Any(n => n.Content.Title == result))
+            _queue.Add(new CloudNotice(this, new CloudContent(result!, Result: kind), Loading.ResultTime, isResult: true));
+        if (wasVisible) _shownOp = null;
+        Refresh();
+    }
+
+    /// <summary>
+    /// Сообщение о сделанном (бывшее всплывающее уведомление). Берется, только если облачко сейчас занято действием
+    /// или его итогом: иначе две плашки стояли бы рядом. false: сообщение показывается по-старому.
+    /// </summary>
+    public bool Note(string text, LoadResult kind)
+    {
+        if (!_prefs().Results || string.IsNullOrWhiteSpace(text)) return false;
+        bool busy = Active() != null || _current != null || _queue.Count > 0;
+        if (!busy) return false;
+        if (_queue.Any(n => n.Content.Title == text) || _current?.Content.Title == text) return true;
+        var time = TimeSpan.FromMilliseconds(Math.Clamp(1900 + text.Length * 35, 2200, 4500));
+        Enqueue(new CloudNotice(this, new CloudContent(text, Result: kind), time, isResult: false));
+        return true;
+    }
+
+    /// <summary>Сообщение с кнопкой действия и отсчетом (отмена). Показывается всегда: прежняя панель «Отменить» стала им.</summary>
+    public CloudNotice Offer(string text, string? detail, string actionText, TimeSpan time, Func<bool> onAction, Action? onEnd)
+    {
+        var n = new CloudNotice(this, new CloudContent(text, Detail: detail, Result: LoadResult.Ok, ActionText: actionText), time, isResult: false, onAction, onEnd);
+        Enqueue(n);
+        return n;
+    }
+
+    /// <summary>Сообщение встает перед итогами: сначала что сделано, потом итог. Идущий итог уступает и покажется после.</summary>
+    private void Enqueue(CloudNotice n)
+    {
+        int at = _queue.FindIndex(q => q.IsResult);
+        _queue.Insert(at < 0 ? _queue.Count : at, n);
+        if (_current is { IsResult: true } shown && Active() == null)
         {
-            _shownOp = null;
-            _showingResult = true;
-            Cloud.Configure(_prefs().Look, _prefs().Motion);
-            Cloud.Render(new CloudContent(result!, Result: kind));
-            _resultTimer.Stop();
-            _resultTimer.Interval = Loading.ResultTime;
-            _resultTimer.Start();
-            return;
+            StopTimers();
+            _current = null;
+            shown.Left = shown.Total;
+            _queue.Insert(_queue.IndexOf(n) + 1, shown);
         }
         Refresh();
     }
+
+    internal void Close(CloudNotice n)
+    {
+        if (_current == n) { StopTimers(); _current = null; Refresh(); }
+        else _queue.Remove(n);
+    }
+
+    internal void SetDetail(CloudNotice n, string? detail)
+    {
+        n.Content = n.Content with { Detail = detail };
+        if (_current != n) return;
+        Render(n.Content);
+        if (_paused) Cloud.PauseCountdown(Share(n));
+        else { n.Left = _currentEnds - DateTime.Now; Cloud.Countdown(Share(n), n.Left); }
+    }
+
+    private void OnAction()
+    {
+        if (_current is not { HasAction: true } n) return;
+        // Действие отказалось (например, идет подключение): сообщение остается, отсчет идет дальше
+        if (!n.OnAction!()) return;
+        StopTimers();
+        _current = null;
+        _queue.RemoveAll(q => q.IsResult); // итог отмененного действия уже не верен
+        Refresh();
+    }
+
+    private void Pause(bool on)
+    {
+        if (_current is not { HasAction: true } n || on == _paused) return;
+        if (on)
+        {
+            n.Left = _currentEnds - DateTime.Now;
+            _resultTimer.Stop(); _secondsTimer.Stop();
+            Cloud.PauseCountdown(Share(n));
+            _paused = true;
+        }
+        else StartTimer(n);
+    }
+
+    private static double Share(CloudNotice n) => n.Total.TotalMilliseconds <= 0 ? 0 : Math.Clamp(n.Left.TotalMilliseconds / n.Total.TotalMilliseconds, 0, 1);
 
     private LoadingOp? Active() => _ops.LastOrDefault(o => o.Revealed && !o.Ended);
 
@@ -292,12 +419,59 @@ internal sealed class CloudHost
         var op = Active();
         if (op != null)
         {
-            _resultTimer.Stop();
-            _showingResult = false;
-            if (op != _shownOp || Cloud.Content?.Result != null) { _shownOp = op; Cloud.Render(op.Content); }
+            // Началось новое действие: ход важнее сообщения. Отмена вернется после него, итог прошлого действия уходит
+            if (_current != null)
+            {
+                var n = _current;
+                if (!_paused) n.Left = _currentEnds - DateTime.Now;
+                StopTimers();
+                _current = null;
+                if (n.HasAction && n.Left > TimeSpan.Zero) _queue.Insert(0, n);
+            }
+            if (op != _shownOp || Cloud.Content != op.Content) { _shownOp = op; Render(op.Content); }
             Show();
+            return;
         }
-        else if (!_showingResult) { _shownOp = null; Hide(); }
+        _shownOp = null;
+        if (_current != null) return;
+        if (_queue.Count == 0) { Hide(); return; }
+        var next = _queue[0];
+        _queue.RemoveAt(0);
+        _current = next;
+        Cloud.Configure(_prefs().Look, _prefs().Motion);
+        Render(next.Content);
+        Show();
+        StartTimer(next);
+    }
+
+    private void StartTimer(CloudNotice n)
+    {
+        _paused = false;
+        _currentEnds = DateTime.Now + n.Left;
+        _resultTimer.Stop();
+        _resultTimer.Interval = n.Left > TimeSpan.Zero ? n.Left : TimeSpan.FromMilliseconds(1);
+        _resultTimer.Start();
+        if (!n.HasAction) return;
+        Cloud.Countdown(Share(n), n.Left);
+        _secondsTimer.Start();
+    }
+
+    private void StopTimers() { _resultTimer.Stop(); _secondsTimer.Stop(); _paused = false; }
+
+    private void EndCurrent(bool expired)
+    {
+        StopTimers();
+        var n = _current;
+        _current = null;
+        if (expired) n?.OnEnd?.Invoke();
+    }
+
+    private void Render(CloudContent c)
+    {
+        // Слой берет щелчки только под сообщением с кнопкой. Смотрим на содержимое, а не на Cloud.IsHitTestVisible:
+        // WPF гасит его у облачка, пока слой сам не берет щелчки
+        if (_adorner != null) _adorner.IsHitTestVisible = c.ActionText != null;
+        Cloud.Render(c);
     }
 
     private bool EnsureLayer()
@@ -312,7 +486,9 @@ internal sealed class CloudHost
     private void Show()
     {
         if (!EnsureLayer()) return;
-        _adorner!.InvalidateArrange(); // место выбирается заново: внизу могла появиться или уйти панель с кнопками
+        _adorner!.IsHitTestVisible = Cloud.Content?.ActionText != null;
+        _adorner.InvalidateMeasure();
+        _adorner.InvalidateArrange(); // место выбирается заново: внизу могла появиться или уйти панель с кнопками
         if (Shown) return;
         Shown = true;
         Cloud.Visibility = Visibility.Visible;
@@ -333,6 +509,8 @@ internal sealed class CloudHost
     {
         if (!Shown) return;
         Shown = false;
+        if (_adorner != null) _adorner.IsHitTestVisible = false;
+        Cloud.IsHitTestVisible = false;
         if (!Ui.Animate)
         {
             Stop(); Cloud.Opacity = 0; _lift.Y = 10; Cloud.Visibility = Visibility.Hidden; Cloud.StopMark();
@@ -356,7 +534,7 @@ internal sealed class CloudHost
     }
 }
 
-/// <summary>Слой с облачком поверх содержимого окна: внизу по центру, над закрепленной панелью, без щелчков.</summary>
+/// <summary>Слой с облачком поверх содержимого окна: внизу по центру, над закрепленной панелью; щелчки только по кнопкам отмены.</summary>
 internal sealed class CloudAdorner : Adorner
 {
     private readonly StatusCloud _cloud;
@@ -366,7 +544,7 @@ internal sealed class CloudAdorner : Adorner
     {
         _cloud = cloud;
         _window = window;
-        IsHitTestVisible = false;
+        IsHitTestVisible = false; // включается, только пока в облачке сообщение с кнопкой «Отменить»
         AddVisualChild(cloud);
         if (root is FrameworkElement fe) fe.SizeChanged += (_, _) => InvalidateArrange();
     }
