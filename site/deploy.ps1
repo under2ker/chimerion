@@ -27,7 +27,12 @@ $html = [regex]::Replace($html, '(class="dl-text">[^<]*?)\d+\.\d+\.\d+(\s*<small
 if ($html -notmatch [regex]::Escape("/releases/download/v$ver/$zipName")) { throw 'Download link not found in index.html' }
 [IO.File]::WriteAllText($indexPath, $html, $utf8)
 Write-Host "Download links: v$ver, $size MB"
-if ($args -contains '-DryRun') { Write-Host "Dry run: $dist"; return }
+# The Russian mirror (ru.chimerion.dev) carries a copy of this site and is updated together with it.
+# Its script lives outside Git (next to the mirror keys), found by name so no non-ASCII path is needed here.
+$mirrorRoot = Join-Path $PSScriptRoot '..\..\..'
+$mirror = @(Resolve-Path (Join-Path $mirrorRoot '*\*\ru-mirror-site.ps1') -ErrorAction SilentlyContinue)
+if ($mirror.Count -ne 1) { throw "ru-mirror-site.ps1 not found (or found more than once) under $mirrorRoot; the mirror must be updated together with the site" }
+if ($args -contains '-DryRun') { & $mirror[0].Path; Write-Host "Dry run: $dist"; return }
 
 foreach ($f in 'index.html', '404.html') {
     $p = Join-Path $dist $f
@@ -36,5 +41,10 @@ foreach ($f in 'index.html', '404.html') {
     Move-Item "$p.min" $p -Force
 }
 Push-Location $env:TEMP
-try { npx wrangler pages deploy $dist --project-name chimerion --branch main --commit-dirty=true }
+try {
+    npx wrangler pages deploy $dist --project-name chimerion --branch main --commit-dirty=true
+    if ($LASTEXITCODE -ne 0) { throw 'Cloudflare did not accept the site; the mirror is left as it was' }
+}
 finally { Pop-Location }
+Write-Host 'chimerion.dev is out, now the mirror ru.chimerion.dev'
+& $mirror[0].Path -Upload
