@@ -177,16 +177,19 @@ internal sealed class ReportWindow
         _busy = true;
         _send.IsEnabled = false;
         SetStatus("Отправляю…", false);
+        using var load = Loading.Begin(_w, "Отправляю обращение…", "Отправляю…");
         try
         {
             var ticket = await Support.SendAsync(_store, _token, _text.Text, contact, ReportToSend());
             _log($"Обращение #{ticket.Id} отправлено разработчику");
+            load.Done($"Отчет #{ticket.Id} отправлен");
             ShowDone(ticket);
         }
-        catch (Support.SendException e) { Fail(e.Message); }
+        catch (Support.SendException e) { load.Done("Не отправлено", LoadResult.Bad); Fail(e.Message); }
         catch (Exception e)
         {
             SupportTrace.Write($"Обращение: сбой отправки ({e.GetType().Name})");
+            load.Done("Не отправлено", LoadResult.Bad);
             Fail("Не получилось отправить. Попробуйте еще раз: текст сохранился");
         }
         finally { _busy = false; _send.IsEnabled = true; }

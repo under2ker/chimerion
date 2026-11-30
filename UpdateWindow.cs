@@ -102,16 +102,18 @@ internal static class UpdateWindow
             DockPanel.SetDock(percent, Dock.Left);
             top.Children.Add(percent);
             top.Children.Add(detail);
-            var bar = new ProgressBar { Minimum = 0, Maximum = 1, Height = 6, IsIndeterminate = true, Margin = new Thickness(0, 8, 0, 16) };
+            // Бегущую полосу заменило облачко загрузки внизу окна: этап, проценты и итог
             var inner = new StackPanel();
             inner.Children.Add(top);
-            inner.Children.Add(bar);
+            steps.View.Margin = new Thickness(0, 12, 0, 0);
             inner.Children.Add(steps.View);
             Swap(body, Card(inner, padding: new Thickness(18, 14, 18, 16)));
             var cancel = Right(Btn("Отмена", "Ghost", () => cts?.Cancel()));
             Buttons(cancel);
 
             cts = new CancellationTokenSource();
+            var load = Loading.Begin(w, "Скачиваю обновление…", "Скачиваю…", $"CHIMERION {info.Version.ToString(3)}");
+            int loadStage = -1;
             string? via = null;
             var started = DateTime.Now;
             double speed = 0;
@@ -124,12 +126,15 @@ internal static class UpdateWindow
                 steps.Activate(StageIndex(p.Stage));
                 var m = Regex.Match(p.Stage, @"через ([^:]+):");
                 if (m.Success) via = m.Groups[1].Value;
-                bar.IsIndeterminate = p.Part == null;
-                if (p.Part is { } part)
+                if (StageIndex(p.Stage) != loadStage)
                 {
-                    Ui.SetProgress(bar, part);
-                    percent.Text = $"{part * 100:0}%";
+                    loadStage = StageIndex(p.Stage);
+                    load.Stage(loadStage switch { 2 => "Проверяю обновление…", 3 => "Устанавливаю обновление…", _ => "Скачиваю обновление…" },
+                        loadStage switch { 0 => "Получаю контрольную сумму", 2 => "Проверяю подпись файла", 3 => "Заменяю файлы программы", _ => $"CHIMERION {info.Version.ToString(3)}" },
+                        loadStage switch { 2 => "Проверяю…", 3 => "Устанавливаю…", _ => "Скачиваю…" });
                 }
+                load.Percent(p.Part);
+                if (p.Part is { } part) percent.Text = $"{part * 100:0}%";
                 if (StageIndex(p.Stage) >= 2) detail.Text = p.Stage.TrimEnd('…');
             }));
             var bytes = new Progress<(long Done, long? Total)>(b => OnUi(() =>
@@ -153,20 +158,22 @@ internal static class UpdateWindow
             {
                 await Updater.InstallAsync(info.Version, progress, cts.Token, info.Hotfix, bytes);
                 steps.Activate(StepNames.Length);
-                Ui.SetProgress(bar, 1);
                 percent.Text = "100%";
+                load.Done($"Версия {info.Version.ToString(3)} установлена");
                 log($"Обновление: версия {info.Version} установлена, заработает после перезапуска");
                 if (Ui.Animate) await Task.Delay(450); // дать увидеть заполненную полосу и все отметки
                 if (w.IsVisible) Done();
             }
             catch (OperationCanceledException)
             {
+                load.Done("Обновление отменено", LoadResult.Cancel);
                 log("Обновление отменено, программа не изменена");
                 if (w.IsVisible) Offer();
             }
             catch (Exception e)
             {
                 var kind = (e as UpdateException)?.Kind ?? UpdateFailure.Unreachable;
+                load.Done("Обновление не установилось", LoadResult.Bad);
                 log((kind == UpdateFailure.BadSignature ? "Обновление отклонено, подпись или сумма неверны: " : "Обновление не установилось: ") + e.Message);
                 if (w.IsVisible) Failed(e.Message, kind);
             }
@@ -338,7 +345,7 @@ internal static class UpdateWindow
         : stage.StartsWith("Проверяю подпись") ? 2
         : stage.StartsWith("Устанавливаю") ? 3 : 0;
 
-    /// <summary>Список этапов: выполненные с галочкой, текущий с вращающимся значком, будущие приглушены.</summary>
+    /// <summary>Список этапов: выполненные с галочкой, текущий отмечен точкой цвета акцента (ход показывает облачко загрузки), будущие приглушены.</summary>
     private sealed class StepList
     {
         public readonly StackPanel View = new();
@@ -385,16 +392,12 @@ internal static class UpdateWindow
             var (dot, text) = _rows[i];
             dot.BorderThickness = new Thickness(0);
             dot.SetResourceReference(Border.BackgroundProperty, "AccentSoft");
-            var rotate = new RotateTransform();
-            var icon = new Icon
-            {
-                Kind = "refresh-cw", Size = 12, StrokeWidth = 2.6, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
-                RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = rotate,
-            }.Ref(Icon.ForegroundProperty, "Accent");
-            dot.Child = icon;
+            var point = new Ellipse { Width = 7, Height = 7, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            point.SetResourceReference(Shape.FillProperty, "Accent");
+            dot.Child = point;
             text.SetResourceReference(TextBlock.ForegroundProperty, "Text");
             text.FontWeight = FontWeights.SemiBold;
-            if (Ui.Animate) rotate.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(0, 360, TimeSpan.FromSeconds(1.1)) { RepeatBehavior = RepeatBehavior.Forever });
+            Appear(point, 0, 220);
             if (i > 0) _rows[i - 1].Text.FontWeight = FontWeights.Normal;
         }
     }

@@ -79,19 +79,7 @@ public class SettingsWindowCopyTests
 
     private static AppSettings OnDisk() => Storage.LoadOrCreate("settings.json", () => new AppSettings());
 
-    static SettingsWindowCopyTests()
-    {
-        // Картинки окна (pack://application) ищутся в сборке программы, а не в сборке тестов
-        // (свойство меняется только один раз и запоминается в кэшах WPF, поэтому через поля; другие тесты окон из XAML не открывают)
-        Wpf.Run(() =>
-        {
-            const BindingFlags S = BindingFlags.Static | BindingFlags.NonPublic;
-            var asm = typeof(App).Assembly;
-            typeof(Application).GetField("_resourceAssembly", S)?.SetValue(null, asm);
-            typeof(System.Windows.Media.Visual).Assembly.GetType("System.Windows.Navigation.BaseUriHelper")?.GetField("_resourceAssembly", S)?.SetValue(null, asm);
-            typeof(Application).Assembly.GetType("MS.Internal.AppModel.ResourceContainer")?.GetField("_applicationResourceManagerWrapper", S)?.SetValue(null, null);
-        });
-    }
+    static SettingsWindowCopyTests() => XamlWindows.Prepare();
 
     [Fact]
     public void Cancel_changes_nothing_in_memory_or_on_disk()
@@ -164,4 +152,22 @@ public class SettingsWindowCopyTests
             Assert.True(OnDisk().CheckUpdates);
         });
     }
+}
+
+/// <summary>Окна из XAML в тестах: картинки (pack://application) ищутся в сборке программы, а не в сборке тестов.</summary>
+internal static class XamlWindows
+{
+    private static bool _done;
+
+    // Свойство меняется только один раз и запоминается в кэшах WPF, поэтому через поля
+    public static void Prepare() => Wpf.Run(() =>
+    {
+        if (_done) return;
+        _done = true;
+        const BindingFlags S = BindingFlags.Static | BindingFlags.NonPublic;
+        var asm = typeof(App).Assembly;
+        typeof(Application).GetField("_resourceAssembly", S)?.SetValue(null, asm);
+        typeof(System.Windows.Media.Visual).Assembly.GetType("System.Windows.Navigation.BaseUriHelper")?.GetField("_resourceAssembly", S)?.SetValue(null, asm);
+        typeof(Application).Assembly.GetType("MS.Internal.AppModel.ResourceContainer")?.GetField("_applicationResourceManagerWrapper", S)?.SetValue(null, null);
+    });
 }

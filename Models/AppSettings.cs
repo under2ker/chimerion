@@ -60,6 +60,12 @@ public class AppSettings
 
     /// <summary>Тема оформления: «dark» или «light». Свои цвета светлой темы хранятся в Colors с приставкой «light:».</summary>
     public string Theme { get; set; } = "dark";
+    /// <summary>Внешний вид загрузки: вид облачка «main», «compact», «detailed» или «progress» (Services.Loading).</summary>
+    public string LoadingStyle { get; set; } = "main";
+    /// <summary>Движение знака в облачке: «wave» (волна), «pulse» (импульс), «shine» (блик).</summary>
+    public string LoadingMotion { get; set; } = "wave";
+    /// <summary>После действия облачко коротко показывает итог: «Настройки сохранены», «Сервер не ответил».</summary>
+    public bool LoadingResults { get; set; } = true;
 
     /// <summary>Язык интерфейса: «ru» или «en» (Services/Loc).</summary>
     public string Language { get; set; } = "ru";

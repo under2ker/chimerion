@@ -370,13 +370,20 @@ internal sealed class BypassSitesWindow
         if (todo.Count == 0) return;
         foreach (var h in todo) _checks[h] = null;
         RenderOwn();
+        // Облачко загрузки: сколько сайтов проверено и итог
+        using var load = Loading.Begin(_w, todo.Count == 1 ? "Проверяю сайт…" : "Проверяю сайты…", "Проверяю…", todo.Count == 1 ? todo[0] : null);
+        int finished = 0, ok = 0;
+        if (todo.Count > 1) load.Progress(0, todo.Count);
         await Task.WhenAll(todo.Select(async h =>
         {
             SiteReport? r;
             try { r = await SiteCheck.CheckAsync(h); } catch (Exception) { r = new SiteReport(h, SiteVerdict.Error, Array.Empty<string>(), ""); }
             if (_own.Contains(h, StringComparer.OrdinalIgnoreCase)) _checks[h] = r; else _checks.Remove(h);
+            if (r.Verdict == SiteVerdict.Ok) Interlocked.Increment(ref ok);
+            if (todo.Count > 1) load.Progress(Interlocked.Increment(ref finished), todo.Count);
             RenderOwn();
         }));
+        load.Done($"Открываются {ok} из {todo.Count}", ok == todo.Count ? LoadResult.Ok : LoadResult.Warn);
     }
 
     // ---------- Общее ----------

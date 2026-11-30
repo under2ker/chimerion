@@ -159,8 +159,13 @@ internal sealed class HelpWizard
         ("Не помогло", "Нажмите «Сообщить о сбое» в меню: журнал и результаты проверки уйдут разработчику"),
     };
 
+    /// <summary>Облачко загрузки текущей проверки: итог — первая фраза вывода.</summary>
+    private Services.LoadingOp? _load;
+
     private void Begin(string what)
     {
+        _load?.Dispose();
+        _load = Services.Loading.Begin(_found, $"Проверяю {what}…", "Проверяю…");
         _found.Visibility = Visibility.Visible;
         _steps.Children.Clear();
         _verdict.Text = $"Проверяю {what}…";
@@ -169,6 +174,9 @@ internal sealed class HelpWizard
 
     private void End(Lvl lvl, string text)
     {
+        var i = text.IndexOf(". ", StringComparison.Ordinal);
+        _load?.Done(i > 0 ? text[..i] : text.TrimEnd('.'), lvl switch { Lvl.Ok => Services.LoadResult.Ok, Lvl.Warn => Services.LoadResult.Warn, _ => Services.LoadResult.Bad });
+        _load = null;
         _verdict.Text = text;
         _verdict.Foreground = Ui.B(lvl switch { Lvl.Ok => "Ok", Lvl.Warn => "Warn", Lvl.Bad => "Bad", _ => "Text" });
     }
@@ -180,7 +188,7 @@ internal sealed class HelpWizard
         Begin(t.Name);
         try { await ServiceStepsAsync(t); }
         catch (Exception e) { End(Lvl.Bad, "Проверка не удалась: " + e.Message); }
-        finally { _busy = false; }
+        finally { _busy = false; _load?.Dispose(); _load = null; }
     }
 
     private async Task ServiceStepsAsync(CheckTarget t)
@@ -303,6 +311,6 @@ internal sealed class HelpWizard
             }
         }
         catch (Exception e) { End(Lvl.Bad, "Проверка не удалась: " + e.Message); }
-        finally { _busy = false; }
+        finally { _busy = false; _load?.Dispose(); _load = null; }
     }
 }

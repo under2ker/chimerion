@@ -383,6 +383,8 @@ public partial class MainWindow
         // Фон уже нашел версию: окно сразу, без повторной проверки
         if (_pendingUpdate is { } found) { OpenUpdateWindow(found); return; }
         _updateChecking = true; _updateResult = null; RefreshUpdateCards();
+        // Ход проверки и итог показывает облачко загрузки (раньше крутился значок карточки и бежала полоса)
+        using var load = Loading.Begin(this, "Проверяю обновление…", "Проверяю…", "Связь с сервером обновлений");
         try
         {
             var started = DateTime.Now;
@@ -394,12 +396,14 @@ public partial class MainWindow
                     Log($"Доступна версия {r.Info!.Version}");
                     _offeredVersion = r.Info!.Version.ToString();
                     _updateChecking = false;
+                    load.Done($"Доступна версия {r.Info!.Version.ToString(3)}");
                     ShowUpdateAvailable(r.Info!);
                     OpenUpdateWindow(r.Info!);
                     break;
                 case UpdateStatus.UpToDate:
                     // Итог рядом с кнопкой, а не всплывающим окном: отменять нечего, и ничего не перекрывается
                     ShowUpdateResult($"У вас последняя версия {UpdateChecker.CurrentVersion}", "Ok", null);
+                    load.Done("У вас последняя версия");
                     break;
                 default:
                     // Два разных сбоя: сервер недоступен (подождать или проверить сеть) и неверная подпись (не устанавливать)
@@ -407,11 +411,13 @@ public partial class MainWindow
                     {
                         Log("Подпись обновления не прошла проверку: " + r.Reason);
                         ShowUpdateResult("Подпись обновления неверна", "Bad", r.Reason);
+                        load.Done("Подпись обновления неверна", LoadResult.Bad);
                     }
                     else
                     {
                         Log("Сервер обновлений недоступен: " + r.Reason);
                         ShowUpdateResult("Сервер обновлений недоступен", "Warn", r.Reason);
+                        load.Done("Сервер обновлений недоступен", LoadResult.Warn);
                     }
                     break;
             }
@@ -420,6 +426,7 @@ public partial class MainWindow
         {
             Log("Проверка обновления не удалась: " + ex.Message);
             ShowUpdateResult("Не удалось проверить обновление", "Warn", ex.Message);
+            load.Done("Не удалось проверить обновление", LoadResult.Warn);
         }
         finally
         {
@@ -469,9 +476,10 @@ public partial class MainWindow
                 _busyConn = true;
                 using (NetHistory.Because("возврат настроек после оборванного изменения"))
                 {
-                    try { await DnsSwitcher.RestoreAsync(Log); ConnectionChanged(); }
-                    catch (OperationCanceledException) { Log("Настройки сети не возвращены: права администратора не выданы"); }
-                    catch (Exception e) { Log("Не удалось вернуть настройки сети: " + e.Message); }
+                    using var load = Loading.Begin(this, "Возвращаю настройки сети…", "Возвращаю…");
+                    try { await DnsSwitcher.RestoreAsync(Log); ConnectionChanged(); load.Done("Настройки сети возвращены"); }
+                    catch (OperationCanceledException) { Log("Настройки сети не возвращены: права администратора не выданы"); load.Done("Права администратора не выданы", LoadResult.Cancel); }
+                    catch (Exception e) { Log("Не удалось вернуть настройки сети: " + e.Message); load.Done("Не удалось вернуть настройки", LoadResult.Bad); }
                     finally
                     {
                         _busyConn = false;

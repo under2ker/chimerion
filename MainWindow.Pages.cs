@@ -22,6 +22,9 @@ public partial class MainWindow
     private void InitPages()
     {
         DnexDialog.Embed = EmbedPage;
+        Services.Loading.IsCompact = w => w == this && _compact; // в компактном виде облачко загрузки ближе к краю (12 px)
+        // Панель «Отменить» стоит внизу по центру: облачко встает над ней, а не поверх
+        Services.Loading.RegisterBottomPanel(UndoBar);
         MarkNav(HomeButton);
     }
 

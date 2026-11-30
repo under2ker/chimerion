@@ -354,13 +354,12 @@
                                 Padding="14,5" MinHeight="30" Margin="16,0,0,0" VerticalAlignment="Center" Visibility="Collapsed"
                                 ToolTip="Подключиться к выбранному серверу вместо текущего"/>
                         <TextBlock x:Name="StatsText" DockPanel.Dock="Right" Style="{StaticResource Label}" VerticalAlignment="Center"/>
-                        <!-- Ход проверки и поиска в шапке таблицы: в строке инструментов блок не помещался при развернутом меню
+                        <!-- Ход проверки и поиска в шапке таблицы (полосу заменило облачко загрузки внизу окна): в строке инструментов блок не помещался при развернутом меню
                              и переносился отдельной строкой. Здесь длинный текст просто обрезается -->
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,18,0">
                             <TextBlock x:Name="ProgressText" Style="{StaticResource Label}" FontSize="12.5" VerticalAlignment="Center"
                                        MaxWidth="320" TextTrimming="CharacterEllipsis" Margin="0,0,12,0"
                                        ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
-                            <ProgressBar x:Name="WorkBar" Width="120" Visibility="Collapsed" Margin="0,0,12,0" VerticalAlignment="Center" AutomationProperties.Name="Прогресс работы"/>
                             <Button x:Name="StopButton" Content="Стоп" Click="Stop_Click" Style="{StaticResource Danger}" Padding="14,5" MinHeight="30"
                                     Visibility="Collapsed" ToolTip="Остановить проверку или поиск"/>
                         </StackPanel>
@@ -428,23 +427,7 @@
                                             <Path.RenderTransform><RotateTransform/></Path.RenderTransform>
                                         </Path>
                                     </Button>
-                                    <DataTemplate.Triggers>
-                                        <!-- Пока сервер проверяется, значок крутится -->
-                                        <DataTrigger Binding="{Binding Status}" Value="Checking">
-                                            <DataTrigger.EnterActions>
-                                                <BeginStoryboard x:Name="spin">
-                                                    <Storyboard RepeatBehavior="Forever">
-                                                        <DoubleAnimation Storyboard.TargetName="icon"
-                                                                         Storyboard.TargetProperty="(UIElement.RenderTransform).(RotateTransform.Angle)"
-                                                                         From="0" To="360" Duration="0:0:0.9"/>
-                                                    </Storyboard>
-                                                </BeginStoryboard>
-                                            </DataTrigger.EnterActions>
-                                            <DataTrigger.ExitActions>
-                                                <StopStoryboard BeginStoryboardName="spin"/>
-                                            </DataTrigger.ExitActions>
-                                        </DataTrigger>
-                                    </DataTemplate.Triggers>
+                                    <!-- Пока сервер проверяется, значок не крутится: ход проверки показывает облачко загрузки внизу окна -->
                                 </DataTemplate>
                             </DataGridTemplateColumn.CellTemplate>
                         </DataGridTemplateColumn>
@@ -544,20 +527,9 @@
                                             <Setter TargetName="dot" Property="Fill" Value="{DynamicResource Bad}"/>
                                             <Setter TargetName="stRoot" Property="ToolTip" Value="{Binding FailReason}"/>
                                         </DataTrigger>
+                                        <!-- Проверяется: точка цвета акцента. Бегущий блик заменило облачко загрузки внизу окна -->
                                         <DataTrigger Binding="{Binding Status}" Value="Checking">
                                             <Setter TargetName="dot" Property="Fill" Value="{DynamicResource Accent}"/>
-                                            <Setter TargetName="sheen" Property="Visibility" Value="Visible"/>
-                                            <DataTrigger.EnterActions>
-                                                <BeginStoryboard x:Name="sweep">
-                                                    <Storyboard>
-                                                        <DoubleAnimation Storyboard.TargetName="sheenT" Storyboard.TargetProperty="X"
-                                                                         From="-60" To="150" Duration="0:0:1.3" RepeatBehavior="Forever"/>
-                                                    </Storyboard>
-                                                </BeginStoryboard>
-                                            </DataTrigger.EnterActions>
-                                            <DataTrigger.ExitActions>
-                                                <StopStoryboard BeginStoryboardName="sweep"/>
-                                            </DataTrigger.ExitActions>
                                         </DataTrigger>
                                         <!-- В компактном окне при проверке без блика: анимация остается только у пинга -->
                                         <DataTrigger Binding="{Binding Tag, ElementName=ServerGrid}" Value="compact">

@@ -234,7 +234,7 @@ public partial class MainWindow : Window
             // 30 минут, и каждый перезапуск давал сотни запросов к сервисам; стабильность от этого точнее не становилась
             await MergeRemoteCatalogAsync();
             var stale = _servers.Where(x => x.LastChecked == null || DateTime.Now - x.LastChecked > TimeSpan.FromHours(3)).ToList();
-            if (stale.Count > 0) await RunChecksAsync(stale);
+            if (stale.Count > 0) await RunChecksAsync(stale, quiet: true);
         }
     }
 
@@ -397,6 +397,7 @@ public partial class MainWindow : Window
             if (enc != st.HostCookies[k]) { st.HostCookies[k] = enc; changed = true; }
         }
         if (changed) Storage.Save(SettingsFile, st);
+        Loading.Apply(st); // вид облачка загрузки из настроек
         return st;
     }
 

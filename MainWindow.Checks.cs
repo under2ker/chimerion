@@ -179,6 +179,9 @@ public partial class MainWindow
             return;
         }
         var ct = BeginWork();
+        using var load = Loading.Begin(this, "Ищу новые серверы…", "Ищу…", "Обхожу сайты-источники");
+        string? loadResult = null;
+        var loadKind = LoadResult.Ok;
         int purgeStart = _purgeTotal;
         // В списке нет ни одного настоящего сервера, а метки мусора не пускают найденные обратно: поиск ничего бы не добавил
         if (!_servers.Any(s => !s.IsPromo) && _junk.Count > 0)
@@ -197,12 +200,11 @@ public partial class MainWindow
         {
             Log("Ищу серверы в источниках…");
             var added = new List<DnsServer>();
-            WorkBar.Visibility = Visibility.Visible;
-            WorkBar.IsIndeterminate = false;
             var progress = new Progress<SourceParser.CrawlProgress>(p =>
             {
-                WorkBar.Maximum = Math.Max(1, p.Pages + p.Queued);
-                Ui.SetProgress(WorkBar, p.Pages);
+                // Облачко: страниц пройдено из известных сейчас (очередь растет, поэтому доля, а не «из»)
+                load.Percent((double)p.Pages / Math.Max(1, p.Pages + p.Queued));
+                load.Detail($"Страниц {p.Pages}, найдено {p.Found}, новых {added.Count}");
                 lastProgress = $"Страниц {p.Pages}/{p.MaxPages} · в очереди {p.Queued} · найдено {p.Found} · новых {added.Count} · ошибок {p.Errors} · {p.Current}";
                 ProgressText.Text = lastProgress;
             });
@@ -258,6 +260,8 @@ public partial class MainWindow
                 {
                     lastProgress = $"Проверка найденных: {Volatile.Read(ref checkedCount)} из {checks.Count}";
                     ProgressText.Text = lastProgress;
+                    if (load.Content.Title != "Проверяю найденные…") load.Stage("Проверяю найденные…", "Новые серверы с сайтов", "Проверяю…");
+                    load.Progress(Volatile.Read(ref checkedCount), checks.Count);
                     await Task.WhenAny(all, Task.Delay(500));
                 }
                 await FinishChecksAsync(added, before: null);
@@ -267,9 +271,11 @@ public partial class MainWindow
             int purged = _purgeTotal - purgeStart;
             if (added.Count > 0 || purged > 0)
                 ShowToast($"Найдено {added.Count} новых, убрано {purged} нерабочих");
+            loadResult = added.Count > 0 ? $"Найдено новых: {added.Count}" : "Новых серверов нет";
         }
-        catch (OperationCanceledException) { Log("Поиск остановлен"); }
-        finally { beat.Stop(); EndWork(); }
+        catch (OperationCanceledException) { Log("Поиск остановлен"); (loadResult, loadKind) = ("Поиск остановлен", LoadResult.Cancel); }
+        catch (Exception) { (loadResult, loadKind) = ("Поиск прервался", LoadResult.Bad); throw; }
+        finally { beat.Stop(); EndWork(); load.Done(loadResult, loadKind); }
     }
 
 
@@ -317,6 +323,7 @@ public partial class MainWindow
         if (_speedBusy) { ShowToast("Измерение уже идет", "Warn"); return; }
         _speedBusy = true;
         var checker = new ServerChecker(_settings);
+        using var load = Loading.Begin(this, "Измеряю скорость DNS…", "Измеряю…");
         try
         {
             int n = 0;
@@ -324,6 +331,8 @@ public partial class MainWindow
             {
                 n++;
                 ProgressText.Text = $"Измеряю скорость DNS: {s.ShortName} ({n} из {picked.Count})";
+                load.Detail(s.ShortName);
+                if (picked.Count > 1) load.Progress(n - 1, picked.Count);
                 SpeedResult r;
                 try { r = await SpeedTest.MeasureAsync((host, ct) => checker.ResolveViaAsync(s, host, ct), CancellationToken.None); }
                 catch (Exception ex) { Log($"Скорость DNS «{s.ShortName}»: не удалось измерить: {ex.Message}"); continue; }
@@ -336,6 +345,8 @@ public partial class MainWindow
             Grid_SelectionChanged(ServerGrid, null!);
             ShowToast(picked.Count == 1 ? $"{picked[0].ShortName}: {picked[0].SpeedSummary}" : $"Скорость DNS измерена у {picked.Count} серверов, итоги в журнале",
                 picked.All(p => p.SpeedMs != null) ? "Ok" : "Warn");
+            load.Done(picked.Count == 1 && picked[0].SpeedMs is { } ms ? $"{picked[0].ShortName}: {ms:0} мс" : "Скорость DNS измерена",
+                picked.All(p => p.SpeedMs != null) ? LoadResult.Ok : LoadResult.Warn);
         }
         finally { _speedBusy = false; ProgressText.Text = ""; }
     }
@@ -384,7 +395,8 @@ public partial class MainWindow
         menu.IsOpen = true;
     }
 
-    private async Task RunChecksAsync(List<DnsServer> list, ServerChecker.CheckOptions? options = null)
+    /// <param name="quiet">Плановая проверка при запуске: облачко загрузки ее не показывает (ее никто не ждет).</param>
+    private async Task RunChecksAsync(List<DnsServer> list, ServerChecker.CheckOptions? options = null, bool quiet = false)
     {
         var opt = options ?? ServerChecker.CheckOptions.Full;
         list = list.Where(s => !s.IsPromo).ToList(); // у рекламной строки нет адресов: проверять нечего
@@ -395,14 +407,15 @@ public partial class MainWindow
         var ct = BeginWork();
         var before = SnapshotCounters(list);
         var checker = new ServerChecker(_settings, opt);
-        WorkBar.IsIndeterminate = false;
-        WorkBar.Visibility = Visibility.Visible;
-        WorkBar.Maximum = list.Count;
-        Ui.SetProgress(WorkBar, 0);
+        // Облачко загрузки: «Проверяю серверы… 8 из 24», в конце итог. Один сервер: без счетчика
+        var load = quiet ? null : Loading.Begin(this, list.Count == 1 ? "Проверяю сервер…" : opt.Deep ? "Глубоко проверяю серверы…" : "Проверяю серверы…", "Проверяю…",
+            list.Count == 1 ? list[0].DisplayName : opt.Only != null ? "Только " + string.Join(", ", opt.Only) : "Проверяю ответы нейросетей");
+        if (list.Count > 1) load?.Progress(0, list.Count);
+        bool stopped = false;
         var progress = new Progress<int>(n =>
         {
-            Ui.SetProgress(WorkBar, n);
             ProgressText.Text = $"Проверено {n} из {list.Count} · работают {list.Count(s => s.Status == ServerStatus.Ok)}";
+            if (list.Count > 1) load?.Progress(n, list.Count);
             _statsTimer.Start();
         });
         var mode = opt.Deep ? "глубокая проверка" : opt.Only != null ? "только " + string.Join(", ", opt.Only) : "проверка";
@@ -415,8 +428,15 @@ public partial class MainWindow
                 await checker.CheckManyAsync(list, progress, ct);
             }
         }
-        catch (OperationCanceledException) { Log("Проверка остановлена"); }
-        finally { EndWork(); }
+        catch (OperationCanceledException) { Log("Проверка остановлена"); stopped = true; }
+        finally
+        {
+            EndWork();
+            int ok = list.Count(s => s.Status is ServerStatus.Ok or ServerStatus.Partial);
+            if (stopped) load?.Done("Проверка остановлена", LoadResult.Cancel);
+            else if (list.Count == 1) load?.Done(ok == 1 ? "Сервер работает" : "Сервер не ответил", ok == 1 ? LoadResult.Ok : LoadResult.Bad);
+            else load?.Done($"Работают {ok} из {list.Count}", ok > 0 ? LoadResult.Ok : LoadResult.Bad);
+        }
         // Проверка одного сервиса выстраивает список по нему, полная и глубокая — для всех сервисов
         var focus = opt.Only is { Count: 1 } only ? only.First() : null;
         if (focus != _rankFor) SetRankFocus(focus);
@@ -532,35 +552,26 @@ public partial class MainWindow
 
     /// <summary>
     /// Проверка одного сервера. Только эта строка: без общего прогресса сверху и без пересортировки списка.
-    /// Анимация в самой строке (статус Checking). Если передана иконка, она тоже крутится.
+    /// Состояние в самой строке (статус Checking); ход и итог показывает облачко загрузки внизу окна.
     /// </summary>
     private async Task CheckOneAsync(DnsServer s, System.Windows.Shapes.Path? icon)
     {
         if (s.Status == ServerStatus.Checking) return;
-        SpinIcon(icon, true);
+        using var load = Loading.Begin(this, "Проверяю сервер…", "Проверяю…", s.DisplayName);
         try
         {
             await new ServerChecker(_settings).CheckAsync(s, CancellationToken.None);
+            bool ok = s.Status is ServerStatus.Ok or ServerStatus.Partial;
+            load.Done(ok ? $"{s.DisplayName}: работает" : $"{s.DisplayName}: не ответил", ok ? LoadResult.Ok : LoadResult.Bad);
         }
         catch (Exception ex)
         {
             Log($"Обновление «{s.Name}» не удалось: {ex.Message}");
-        }
-        finally
-        {
-            SpinIcon(icon, false);
+            load.Done("Проверка не удалась", LoadResult.Bad);
         }
         SaveServers();
         UpdateHeaderStats();
         Grid_SelectionChanged(this, null!);
-    }
-
-    private static void SpinIcon(System.Windows.Shapes.Path? icon, bool on)
-    {
-        if (icon?.RenderTransform is not RotateTransform rot) return;
-        rot.BeginAnimation(RotateTransform.AngleProperty, on
-            ? new DoubleAnimation(0, 360, TimeSpan.FromSeconds(0.9)) { RepeatBehavior = RepeatBehavior.Forever }
-            : null);
     }
 
     /// <summary>Пинг всех серверов в таблице: тот же DNS-запрос, что и при проверке. Раз в N минут из настроек.</summary>

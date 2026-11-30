@@ -548,10 +548,10 @@ public partial class MainWindow
         ConnDot.BeginAnimation(UIElement.OpacityProperty, null);
         ConnDot.Opacity = 1;
         ConnDot.Fill = (Brush)FindResource(mode switch { "busy" => "Accent", "on" => "Ok", _ => "Idle" });
-        // Пульсация и мигание точки отключаются вместе с анимациями Windows
-        if (mode == "idle" || !SystemParameters.ClientAreaAnimation) return;
+        // Пульсация точки отключается вместе с анимациями Windows. Во время подключения точка ровная: ход показывает облачко загрузки
+        if (mode is "idle" or "busy" || !SystemParameters.ClientAreaAnimation) return;
 
-        bool busy = mode == "busy";
+        bool busy = false;
         ConnDot.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(1, busy ? 0.25 : 0.4, TimeSpan.FromSeconds(busy ? 0.5 : 1.4))
         {
             AutoReverse = true,
@@ -670,14 +670,6 @@ public partial class MainWindow
         return _cts.Token;
     }
 
-    /// <summary>Бегущая полоса прогресса для работы без известного объема (подключение, отключение).</summary>
-    private void ShowBusyBar()
-    {
-        WorkBar.BeginAnimation(System.Windows.Controls.Primitives.RangeBase.ValueProperty, null);
-        WorkBar.IsIndeterminate = true;
-        WorkBar.Visibility = Visibility.Visible;
-    }
-
     private void EndWork()
     {
         if (_workDepth > 0) _workDepth--;
@@ -688,8 +680,6 @@ public partial class MainWindow
         StopButton.Visibility = Visibility.Collapsed;
         UpdateStats(); // пустое состояние таблицы: «идет проверка» сменится итогом
         ProgressText.Text = "";
-        WorkBar.Visibility = Visibility.Collapsed;
-        WorkBar.IsIndeterminate = false;
         UpdateStatusVisuals();
         UpdateStats();
     }

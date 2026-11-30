@@ -146,14 +146,19 @@ public partial class MainWindow
         _busyConn = true;
         BeginWork();
         SetConnectContent("Подключаю…");
+        // Облачко загрузки: этапы подключения и итог. Подключение сторожа и автозамена идут сами, облачко их не показывает
+        var load = auto ? null : Loading.Begin(this, "Подключаю…", "Подключаю…", s.DisplayName);
+        string? loadResult = "Подключение отменено";
+        var loadKind = LoadResult.Cancel;
         try
         {
-            ShowBusyBar(); // подключение: сколько осталось, неизвестно, поэтому полоса бегущая
             // 1. Проверка перед подключением — если последняя была давно или неудачной (свежую не повторяем, это экономит время).
             if (s.Status is not (ServerStatus.Ok or ServerStatus.Partial) || s.LastChecked == null ||
                 DateTime.Now - s.LastChecked > TimeSpan.FromMinutes(10))
             {
                 ProgressText.Text = $"Проверяю «{s.DisplayName}»…";
+                load?.Stage("Проверяю сервер…", s.DisplayName, "Проверяю…");
+                load?.Progress(1, 4);
                 await new ServerChecker(_settings).CheckAsync(s, CancellationToken.None);
             }
             if (s.Status == ServerStatus.Fail && (auto ||
@@ -181,12 +186,16 @@ public partial class MainWindow
             var fresh = prevActive != null ? null : new[] { _after, _traySnap, _before }
                 .Where(x => x != null && x.Taken > _connChangedAt && DateTime.Now - x.Taken < FreshSnapshotFor).OrderByDescending(x => x!.Taken).FirstOrDefault();
             ProgressText.Text = "Запоминаю состояние до подключения…";
+            load?.Stage("Запоминаю состояние сети…", "Чтобы потом сравнить, что изменилось", "Запоминаю…");
+            load?.Progress(2, 4);
             _after = null;
             _before = fresh ?? await ConnectionProbe.TakeAsync(_settings);
             ShowCompare();
 
             // 2. Смена DNS (UAC).
             ProgressText.Text = "Меняю DNS…";
+            load?.Stage("Применяю настройки DNS…", "Windows может спросить права администратора", "Применяю…");
+            load?.Progress(3, 4);
             var backup = BackupOk ? ConnectionMonitor.Backup(_servers.Where(Usable), s, SafetyFit) : null;
             await DnsSwitcher.ApplyAsync(s, _settings, Log, backup);
             ConnectionChanged();
@@ -196,6 +205,8 @@ public partial class MainWindow
 
             // 3. Проверка, что интернет после смены жив. Если нет — автоматический откат.
             ProgressText.Text = "Проверяю интернет…";
+            load?.Stage("Проверяю интернет…", "Открываются ли сайты после смены DNS", "Проверяю…");
+            load?.Progress(4, 4);
             await Task.Delay(300);
             if (!await DnsSwitcher.SystemDnsWorksAsync(ProbeHosts, TimeSpan.FromSeconds(8)))
             {
@@ -209,6 +220,7 @@ public partial class MainWindow
                         var prevBackup = BackupOk ? ConnectionMonitor.Backup(_servers.Where(Usable), prevServer, SafetyFit) : null;
                         await DnsSwitcher.ApplyAsync(prevServer, _settings, Log, prevBackup);
                         ShowToast($"«{s.DisplayName}» не отвечает, вернул «{prevServer.DisplayName}»", "Bad");
+                        (loadResult, loadKind) = ("Сервер не отвечает, вернул прежний", LoadResult.Warn);
                         DnexDialog.Show("Сервер не отвечает", $"После переключения на «{s.DisplayName}» сайты не открывались, поэтому подключение к «{prevServer.DisplayName}» возвращено.",
                             DialogKind.Warn, "Подключение");
                         return false;
@@ -218,6 +230,7 @@ public partial class MainWindow
                 Log("После подключения сайты не открываются. Откатываю настройки.");
                 await DnsSwitcher.RestoreAsync(Log);
                 ShowToast("Откат: сервер не отвечает", "Bad");
+                (loadResult, loadKind) = ("Сервер не отвечает, DNS возвращен", LoadResult.Bad);
                 if (!auto)
                     DnexDialog.Show("Сервер не отвечает", "После подключения сайты не открывались, поэтому настройки DNS возвращены как были.",
                         DialogKind.Warn, "Подключение");
@@ -230,11 +243,13 @@ public partial class MainWindow
                 ShowToast($"Подключено · {s.DisplayName}\n{RestartHint}");
                 Log(RestartHint);
                 connected = true;
+                (loadResult, loadKind) = ("Защита включена", LoadResult.Ok);
                 CountSessionSwitch(prevActive, s);
             }
         }
         catch (DohUnavailableException)
         {
+            (loadResult, loadKind) = ("Не удалось подключить DoH", LoadResult.Bad);
             Log("Windows не поддерживает подключение этого сервера через DoH. DNS не изменен");
             if (!auto)
                 DnexDialog.Show("Не удалось подключить DoH", "Эта версия Windows не поддерживает системный DoH. Выберите сервер с обычным DNS или используйте Windows с поддержкой DoH. Настройки сети не изменены.",
@@ -243,6 +258,7 @@ public partial class MainWindow
         catch (DohRelayFailedException ex)
         {
             // Windows без системного DoH, а DoH-прокси программы поднять не удалось: сеть не менялась.
+            (loadResult, loadKind) = ("Не удалось подключить DoH", LoadResult.Bad);
             Log(ex.Message);
             if (!auto)
                 DnexDialog.Show("Не удалось подключить DoH", "В этой Windows нет своего DoH, а DoH-прокси программы не запустился.\n\n" +
@@ -253,12 +269,14 @@ public partial class MainWindow
             // Пользователь отказал в правах (UAC): DNS не менялся. Автоматика больше не спрашивает, пока он сам
             // не подключится: иначе сторож и замена сервера показывали бы запрос снова и снова
             _uacDeclined = true;
+            (loadResult, loadKind) = ("Права не выданы, DNS не изменен", LoadResult.Cancel);
             Log(auto ? "Права администратора не выданы: подключение не возвращено. Нажмите «Подключить», когда будет удобно"
                      : "Права администратора не выданы: DNS не изменен");
         }
         catch (Exception ex)
         {
             Log("Ошибка подключения: " + ex.Message);
+            (loadResult, loadKind) = ("Не удалось подключиться", LoadResult.Bad);
             // Смена сервера упала в самом скрипте: ApplyAsync вернул исходные DNS, и Smart DNS не осталось вовсе.
             // Один раз возвращаем прежний сервер, как в ветке «сайты не открываются» (аудит DNS-16)
             if (prevServer != null && prevServer.Id != s.Id && DnsSwitcher.GetActive() == null)
@@ -268,6 +286,7 @@ public partial class MainWindow
         {
             _busyConn = false;
             EndWork();
+            load?.Done(loadResult, loadKind);
             await RefreshConnectionAsync();
         }
         if (connected) ReportSystemIssues(auto);
@@ -341,17 +360,21 @@ public partial class MainWindow
     /// Отключение: сначала возвращаются исходные DNS, проверки идут потом. probe=false при выходе из программы:
     /// только возврат DNS, без проверок. Возвращает true, если исходные DNS восстановлены.
     /// </summary>
-    private async Task<bool> DisconnectAsync(string reason, bool probe = true)
+    /// <param name="userWaits">Отключение ждет человек: видно облачко загрузки (замена сервера сторожем идет сама).</param>
+    private async Task<bool> DisconnectAsync(string reason, bool probe = true, bool userWaits = true)
     {
         if (_busyConn) return false;
         _busyConn = true;
         bool restored = false;
         BeginWork();
+        // При выходе из программы облачко не нужно: окно сейчас закроется
+        var load = probe && userWaits ? Loading.Begin(this, "Отключаю…", "Отключаю…", "Возвращаю прежние настройки сети") : null;
+        string? loadResult = "Отключиться не удалось";
+        var loadKind = LoadResult.Bad;
         try
         {
             SetConnectContent("Отключаю…");
             ProgressText.Text = "Отключаю…";
-            ShowBusyBar();
             // «До» — последняя проверка в подключенном виде. Новая шла бы через DNS, который мог уже умереть,
             // и задержала бы возврат интернета на десятки секунд
             _before = _after ?? _traySnap;
@@ -359,6 +382,7 @@ public partial class MainWindow
             await DnsSwitcher.RestoreAsync(Log);
             ConnectionChanged();
             restored = true;
+            (loadResult, loadKind) = ("Защита выключена", LoadResult.Ok);
             _disconnectFailed = false;
             Log($"Отключено ({reason})");
             if (DnsSwitcher.Ipv6NotRestored.Count > 0)
@@ -381,6 +405,7 @@ public partial class MainWindow
             Log("Ошибка отключения: " + ex.Message);
             // Пользователь хотел отключиться: сторож не должен «чинить» подключение обратно, пока его не включат снова
             _disconnectFailed = true;
+            if (ex is UacDeclinedException) (loadResult, loadKind) = ("Права не выданы, DNS не изменен", LoadResult.Cancel);
             ShowToast(ex is UacDeclinedException
                 ? "Права администратора не выданы: DNS остался прежним. Нажмите «Отключить» еще раз и разрешите изменения"
                 : ex is StateFileBusyException
@@ -391,6 +416,7 @@ public partial class MainWindow
         {
             _busyConn = false;
             EndWork();
+            load?.Done(loadResult, loadKind);
             await RefreshConnectionAsync();
         }
         return restored;
@@ -751,7 +777,7 @@ public partial class MainWindow
         if (_busyConn || _uacDeclined) return; // пользователь уже что-то делает сам или отказал в правах
         Log(_settings.AccountSafetyGuard ? "Сторож: замены с той же страной выхода не нашлось. Отключаюсь и возвращаю исходные DNS"
                                          : "Сторож: замена не нашлась. Отключаюсь и возвращаю исходные DNS");
-        await DisconnectAsync("сервер перестал отвечать, замена не нашлась");
+        await DisconnectAsync("сервер перестал отвечать, замена не нашлась", userWaits: false);
         DnexDialog.Show($"«{active.Name}» перестал отвечать",
             _settings.AccountSafetyGuard
                 ? "Рабочей замены с той же страной выхода не нашлось, а менять страну сама программа не будет: это грозит баном аккаунта. CHIMERION отключилась и вернула исходные настройки DNS. Сервер с другой страной можно выбрать вручную, на свой риск."
@@ -964,38 +990,20 @@ public partial class MainWindow
         await ConnectToAsync(best);
     }
 
-    /// <summary>Крутящийся значок: штриховой круг, вращается бесконечно.</summary>
-    private static System.Windows.Shapes.Ellipse MakeSpinner(double size, Brush brush)
-    {
-        var rot = new RotateTransform();
-        var ring = new System.Windows.Shapes.Ellipse
-        {
-            Width = size, Height = size, StrokeThickness = 2, Stroke = brush,
-            StrokeDashArray = new DoubleCollection { 2.2, 1.6 },
-            StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round,
-            RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = rot,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        rot.BeginAnimation(RotateTransform.AngleProperty,
-            new DoubleAnimation(0, 360, TimeSpan.FromSeconds(0.9)) { RepeatBehavior = RepeatBehavior.Forever });
-        return ring;
-    }
-
-    /// <summary>На кнопке «Подключить» — значок и текст текущего шага.</summary>
+    /// <summary>На кнопке «Подключить» — текст текущего шага. Ход работы показывает облачко загрузки внизу окна.</summary>
     private void SetConnectContent(string text)
     {
         ConnectButton.Content = BuildConnectContent(text);
         CompactConnect.Content = BuildConnectContent(text);
     }
 
-    /// <summary>Содержимое кнопки подключения: значок и текст текущего шага.</summary>
+    /// <summary>Содержимое кнопки подключения: текст текущего шага.</summary>
     private StackPanel BuildConnectContent(string text)
     {
         // Цвет надписи кнопки (подобран по контрасту с ее заливкой): белый терялся на лаймовой кнопке
         var fg = ConnectButton.Foreground as Brush ?? Brushes.White;
         var sp = new StackPanel { Orientation = Orientation.Horizontal };
-        sp.Children.Add(MakeSpinner(13, fg));
-        sp.Children.Add(new TextBlock { Text = text, Margin = new Thickness(9, 0, 0, 0), FontWeight = FontWeights.SemiBold, Foreground = fg });
+        sp.Children.Add(new TextBlock { Text = text, FontWeight = FontWeights.SemiBold, Foreground = fg });
         return sp;
     }
 

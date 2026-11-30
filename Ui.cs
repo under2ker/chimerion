@@ -515,6 +515,9 @@ internal static class Ui
 
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Border, Border> Footers = new();
 
+    /// <summary>Все нижние строки окон из <see cref="Footer"/> (облачко загрузки встает над видимой).</summary>
+    internal static IEnumerable<Border> AllFooters() => Footers.Select(kv => kv.Key);
+
     /// <summary>Это нижняя строка окна из <see cref="Footer"/>: на странице главного окна ее прижимают к низу.</summary>
     public static bool IsFooter(UIElement e) => e is Border b && Footers.TryGetValue(b, out _);
 

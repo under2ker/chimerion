@@ -45,7 +45,6 @@ internal sealed class SplitDnsWindow
     private readonly TextBlock _searchState = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 6, 0, 0), Visibility = Visibility.Collapsed };
     private readonly TextBlock _routeSmart = new() { FontSize = 12.5, TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _routeGeneral = new() { FontSize = 12.5, TextWrapping = TextWrapping.Wrap };
-    private readonly ProgressBar _bar = new() { IsIndeterminate = true, Margin = new Thickness(0, 12, 0, 0) };
     private bool _checking;
 
     public bool Saved { get; private set; }
@@ -310,6 +309,7 @@ internal sealed class SplitDnsWindow
             };
             btn.IsEnabled = false;
             state.Text = $"Проверяю наборы на «{DnsServer.Clip(active.Name)}»…";
+            using var load = Loading.Begin(_w, "Проверяю наборы сайтов…", "Проверяю…", DnsServer.Clip(active.Name));
             try
             {
                 var res = await CatalogCheck.RunAsync(new ServerChecker(_settings), server, _settings.Targets, catalog.Groups, CancellationToken.None);
@@ -325,8 +325,9 @@ internal sealed class SplitDnsWindow
                 }
                 int open = res.Count(r => r.Value == CatalogCheck.Support.Proxied);
                 state.Text = $"«{DnsServer.Clip(active.Name)}» открывает наборов: {open} из {res.Count}. Включайте те, что открывает: остальные через этот сервер не заработают";
+                load.Done($"Открывает наборов: {open} из {res.Count}", open > 0 ? LoadResult.Ok : LoadResult.Warn);
             }
-            catch (Exception ex) { state.Text = "Проверка не удалась: " + ex.Message; }
+            catch (Exception ex) { state.Text = "Проверка не удалась: " + ex.Message; load.Done("Проверка не удалась", LoadResult.Bad); }
             finally { btn.IsEnabled = true; }
         };
         var row = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
@@ -471,13 +472,20 @@ internal sealed class SplitDnsWindow
         _checking = true;
         _checkBtn.IsEnabled = false;
         _checkState.Text = "Проверяю заблокированные зарубежные и российские сайты через каждый DNS. Это до 30 секунд…";
-        if (_bar.Parent == null) ((Panel)_checkState.Parent).Children.Insert(((Panel)_checkState.Parent).Children.IndexOf(_checkState), _bar);
-        _bar.Visibility = Visibility.Visible;
         var list = SplitDns.Presets.ToList();
         if (CustomPreset() is { } cp) list.Add(cp);
+        // Ход проверки показывает облачко загрузки: сколько DNS уже проверено
+        using var load = Loading.Begin(_w, "Проверяю DNS…", "Проверяю…", "Открываются ли зарубежные и российские сайты");
+        int finished = 0;
+        load.Progress(0, list.Count);
         try
         {
-            var results = await Task.WhenAll(list.Select(p => SplitDns.CheckAsync(p, _settings, CancellationToken.None)));
+            var results = await Task.WhenAll(list.Select(async p =>
+            {
+                var r = await SplitDns.CheckAsync(p, _settings, CancellationToken.None);
+                load.Progress(Interlocked.Increment(ref finished), list.Count);
+                return r;
+            }));
             foreach (var r in results) _checks[r.Name] = r;
             var best = results.Where(r => r.RussianOk == r.RussianTotal).OrderByDescending(r => r.ForeignOk).FirstOrDefault();
             // Рекомендация меняется, только если какой-то DNS открывает заметно больше, чем «Не менять DNS системы»
@@ -485,9 +493,9 @@ internal sealed class SplitDnsWindow
             if (best != null && (keep == null || best.ForeignOk > keep.ForeignOk || keep.RussianOk < keep.RussianTotal)) _recommended = best.Name;
             _checkState.Text = best == null ? "Ни один DNS не прошел проверку российских сайтов полностью"
                 : $"Лучший по проверке: {best.Name}, зарубежное {best.ForeignOk} из {best.ForeignTotal}. Метка «рекомендуем» стоит на нем";
+            load.Done(best == null ? "Ни один DNS не прошел проверку" : $"Лучший: {best.Name}", best == null ? LoadResult.Warn : LoadResult.Ok);
         }
-        catch (Exception e) { _checkState.Text = "Проверка не завершилась: " + e.Message; }
-        _bar.Visibility = Visibility.Collapsed;
+        catch (Exception e) { _checkState.Text = "Проверка не завершилась: " + e.Message; load.Done("Проверка не завершилась", LoadResult.Bad); }
         _checking = false;
         _checkBtn.IsEnabled = true;
         RenderPresets();

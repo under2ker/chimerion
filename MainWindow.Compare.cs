@@ -25,14 +25,16 @@ public partial class MainWindow
     {
         ProbeButton.IsEnabled = false;
         VerdictText.Text = "проверяю…";
+        using var load = Loading.Begin(this, "Проверяю подключение…", "Проверяю…", "DNS, утечки и внешний адрес");
         try
         {
             var now = await ConnectionProbe.TakeAsync(_settings, leakTest: true);
             if (_after == null && _before == null) _before = now; else _after = now;
             ShowCompare();
             SetTraySnapshot(now);
+            load.Done("Подключение проверено");
         }
-        catch (Exception ex) { Log("Ошибка проверки подключения: " + ex.Message); }
+        catch (Exception ex) { Log("Ошибка проверки подключения: " + ex.Message); load.Done("Проверка не удалась", LoadResult.Bad); }
         finally { ProbeButton.IsEnabled = true; }
     }
 

@@ -132,6 +132,9 @@
                     <RadioButton Style="{StaticResource NavItem}" Tag="Look" Checked="Nav_Checked">
                         <StackPanel Orientation="Horizontal"><controls:Icon Kind="sliders-horizontal" Size="16" Margin="0,0,11,0"/><TextBlock Text="Внешний вид" VerticalAlignment="Center"/></StackPanel>
                     </RadioButton>
+                    <RadioButton Style="{StaticResource NavItem}" Tag="Loading" Checked="Nav_Checked">
+                        <StackPanel Orientation="Horizontal"><controls:Icon Kind="activity" Size="16" Margin="0,0,11,0"/><TextBlock Text="Загрузка" VerticalAlignment="Center"/></StackPanel>
+                    </RadioButton>
                     <RadioButton Style="{StaticResource NavItem}" Tag="Data" Checked="Nav_Checked">
                         <StackPanel Orientation="Horizontal"><controls:Icon Kind="scroll-text" Size="16" Margin="0,0,11,0"/><TextBlock Text="Данные" VerticalAlignment="Center"/></StackPanel>
                     </RadioButton>
@@ -151,7 +154,7 @@
             </StackPanel>
 
             <!-- Нижняя панель: сообщение отдельной строкой, кнопки справа -->
-            <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Border}" BorderThickness="0,1,0,0" Padding="32,14,32,16">
+            <Border x:Name="FooterBar" DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Border}" BorderThickness="0,1,0,0" Padding="32,14,32,16">
                 <StackPanel>
                     <TextBlock x:Name="ErrorText" Foreground="{DynamicResource Bad}" TextWrapping="Wrap" Margin="0,0,0,10" FontSize="12">
                         <TextBlock.Style>
@@ -433,6 +436,9 @@
                             <StackPanel x:Name="ExtraColorsHost"/>
                         </Border>
                     </StackPanel>
+
+                    <!-- Внешний вид загрузки: облачко ожидания (SettingsLoading.cs) -->
+                    <StackPanel x:Name="PageLoading" Visibility="Collapsed" Tag="Внешний вид загрузки|Облачко внизу окна показывает, что сейчас делает программа"/>
 
                     <!-- Данные -->
                     <StackPanel x:Name="PageData" Visibility="Collapsed" Tag="Данные|Где программа хранит настройки, список серверов и журнал">

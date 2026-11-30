@@ -179,8 +179,9 @@ public partial class MainWindow
         v.Icon.SetResourceReference(Controls.Icon.ForegroundProperty, fore);
         if (v.Icon.Kind != kind) { v.Icon.Kind = kind; }
         if (changed && state is "ok" or "fail" or "new") Ui.Pop(v.Badge, .6);
-        SpinUpdateIcon(v, state == "check");
-        RunUpdateBar(v, state == "check");
+        // Вращение значка и бегущую полосу во время проверки заменило облачко загрузки внизу окна
+        SpinUpdateIcon(v, false);
+        RunUpdateBar(v, false);
         PulseUpdateBadge(v, state == "new");
     }
 

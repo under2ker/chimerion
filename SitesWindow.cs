@@ -61,7 +61,15 @@ internal sealed class SitesWindow
     {
         _checkAll.IsEnabled = false;
         _state.Text = "Проверяю все сайты…";
-        try { await _round(true); }
+        using var load = Services.Loading.Begin(_list, "Проверяю все сайты…", "Проверяю…");
+        try
+        {
+            await _round(true);
+            var sites = _watch.Sites.Values.Where(s => s.Seen >= SiteWatch.SeenToWatch && !_watch.Ignored.Contains(s.Host) && !SiteWatch.IsNotSite(s)).ToList();
+            int bad = sites.Count(IsBad);
+            load.Done(bad == 0 ? "Все сайты открываются" : $"Не открываются: {bad}", bad == 0 ? Services.LoadResult.Ok : Services.LoadResult.Warn);
+        }
+        catch { load.Done("Проверка не удалась", Services.LoadResult.Bad); throw; }
         finally { _checkAll.IsEnabled = true; Render(); }
     }
 

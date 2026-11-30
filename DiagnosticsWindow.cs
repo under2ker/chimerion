@@ -21,8 +21,6 @@ internal sealed class DiagnosticsWindow
     private readonly Action<string> _log;
     private readonly StackPanel _list = new();
     private TextBlock _state = new();
-    private readonly ProgressBar _bar = new() { IsIndeterminate = true, Visibility = Visibility.Collapsed, Margin = new Thickness(2, 0, 2, 10) };
-    private readonly ProgressBar _siteBar = new() { IsIndeterminate = true, Margin = new Thickness(0, 4, 0, 6) };
     private readonly List<Button> _buttons = new();
     private DiagReport? _report;
     private readonly TextBox _site = new();
@@ -35,9 +33,9 @@ internal sealed class DiagnosticsWindow
         if (_siteBusy || _site.Text.Trim().Length == 0) return;
         _siteBusy = true;
         _siteResult.Children.Clear();
-        if (_siteBar.Parent is Panel old) old.Children.Remove(_siteBar);
-        _siteResult.Children.Add(_siteBar);
         _siteResult.Children.Add(Ui.Hint($"Проверяю {SiteCheck.HostOf(_site.Text)}: DNS, соединение, страницу и ее файлы…", 0));
+        // Ход проверки и итог показывает облачко загрузки (раньше здесь бежала полоса)
+        using var load = Loading.Begin(_w, "Проверяю сайт…", "Проверяю…", SiteCheck.HostOf(_site.Text));
         try
         {
             var r = await SiteCheck.CheckAsync(_site.Text);
@@ -55,8 +53,13 @@ internal sealed class DiagnosticsWindow
             };
             _siteResult.Children.Add(Row(new DiagItem(level, $"{r.Host}: {title}", string.Join("\n", r.Lines.Append(r.Advice)))));
             _log($"Проверка сайта {r.Host}: {title}");
+            load.Done($"{r.Host}: {title}", level switch { DiagLevel.Ok => LoadResult.Ok, DiagLevel.Warn => LoadResult.Warn, _ => LoadResult.Bad });
         }
-        catch (Exception e) { _siteResult.Children.Clear(); _siteResult.Children.Add(Row(new DiagItem(DiagLevel.Bad, "Проверка не удалась", e.Message))); }
+        catch (Exception e)
+        {
+            _siteResult.Children.Clear(); _siteResult.Children.Add(Row(new DiagItem(DiagLevel.Bad, "Проверка не удалась", e.Message)));
+            load.Done("Проверка не удалась", LoadResult.Bad);
+        }
         _siteBusy = false;
     }
 
@@ -128,7 +131,6 @@ internal sealed class DiagnosticsWindow
         var stateBlock = new StackPanel();
         stateBlock.Children.Add(Ui.Section("Состояние"));
         _state = Ui.Hint("", 0).With(t => { t.Margin = new Thickness(2, 0, 0, 8); t.FontSize = 13; });
-        stateBlock.Children.Add(_bar);
         stateBlock.Children.Add(_state);
         Grid.SetRow(stateBlock, 2); root.Children.Add(stateBlock);
         var listScroll = new ScrollViewer { Content = _list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(0, 0, 8, 0) };
@@ -157,20 +159,21 @@ internal sealed class DiagnosticsWindow
         _state.Text = _reportAfterRun
             ? "Проверяю подключение, сервисы и программы, чтобы приложить отчет к обращению. Это до 20 секунд, потом откроется форма…"
             : "Проверяю подключение, сервисы, помехи, программы и обновления. Это до 20 секунд…";
-        _bar.Visibility = Visibility.Visible;
+        var load = Loading.Begin(_w, "Проверяю систему…", "Проверяю…", "Подключение, сервисы, помехи и программы");
         try
         {
             _report = await Diagnostics.RunAsync(_settings, _tools);
             int bad = _report.Items.Count(i => i.Level == DiagLevel.Bad), warn = _report.Items.Count(i => i.Level == DiagLevel.Warn);
             _state.Text = bad + warn == 0 ? "Проблем не найдено" : $"Проблем: {bad}, предупреждений: {warn}. Они собраны сверху";
+            load.Done(bad + warn == 0 ? "Проблем не найдено" : $"Проблем: {bad}, предупреждений: {warn}", bad > 0 ? LoadResult.Bad : warn > 0 ? LoadResult.Warn : LoadResult.Ok);
             Render(_report);
             _log($"Диагностика: проблем {bad}, предупреждений {warn}");
             // Сами проблемы тоже в журнал: по присланному журналу должно быть видно, что сломалось
             foreach (var i in _report.Items.Where(i => i.Level is DiagLevel.Bad or DiagLevel.Warn))
                 _log($"  {(i.Level == DiagLevel.Bad ? "[x]" : "[!]")} {i.Title}{(i.Detail.Length > 0 ? ": " + i.Detail : "")}");
         }
-        catch (Exception e) { _state.Text = "Диагностика не завершилась: " + e.Message; }
-        _bar.Visibility = Visibility.Collapsed;
+        catch (Exception e) { _state.Text = "Диагностика не завершилась: " + e.Message; load.Done("Диагностика не завершилась", LoadResult.Bad); }
+        load.Dispose();
         foreach (var b in _buttons) b.IsEnabled = true;
         _running = false;
         // «Сообщить о сбое»: форма обращения открывается и без отчета, если проверка не удалась (отправить можно и так)
@@ -320,10 +323,17 @@ internal sealed class DiagnosticsWindow
     private async Task BusyAsync(Func<Task> action)
     {
         foreach (var b in _buttons) b.IsEnabled = b.IsCancel;
-        try { await action(); }
+        // Отчет собирается несколько секунд: облачко «Готовлю отчет…» и итог
+        using var load = Loading.Begin(_w, "Готовлю отчет…", "Готовлю…", "Убираю из него личные данные");
+        try
+        {
+            await action();
+            load.Done(_report == null ? null : "Отчет готов");
+        }
         catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException or InvalidOperationException)
         {
             _state.Text = "Не удалось собрать отчет: " + e.Message;
+            load.Done("Не удалось собрать отчет", LoadResult.Bad);
         }
         finally { foreach (var b in _buttons) b.IsEnabled = true; }
     }

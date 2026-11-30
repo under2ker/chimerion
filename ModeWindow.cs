@@ -4,6 +4,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using Dnex.Services;
 
 namespace Dnex;
 
@@ -85,7 +86,7 @@ internal sealed class ModeWindow
         section.Children.Add(Ui.HelpMark("Как выбрать режим", "Нужны только нейросети → «Только ИИ».\nТормозят YouTube, Discord или Telegram → «Все сразу».\nПровайдер мешает онлайн-играм → «Игры».\nНужен обычный интернет → «Все выключить».\nРежим можно включить и из трея: правая кнопка по значку → «Режим»."));
         root.Children.Add(section);
         root.Children.Add(_tiles);
-        _progress.Children.Add(new ProgressBar { IsIndeterminate = true });
+        // Бегущую полосу заменило облачко загрузки внизу окна: здесь остается текст шага
         _progress.Children.Add(_stage);
         root.Children.Add(_progress);
         _result.Margin = new Thickness(2, Gap, 0, 0);
@@ -230,10 +231,12 @@ internal sealed class ModeWindow
         _progress.Visibility = Visibility.Visible;
         _stage.Text = $"Включаю «{m.Title}»…";
         Render();
+        var load = Loading.Begin(_w, $"Включаю «{m.Title}»…", "Включаю…");
         List<string> failed;
-        try { failed = await _apply(m.Id, step => _w.Dispatcher.Invoke(() => _stage.Text = $"«{m.Title}»: {step}…")); }
+        try { failed = await _apply(m.Id, step => _w.Dispatcher.Invoke(() => { _stage.Text = $"«{m.Title}»: {step}…"; load.Detail(step); })); }
         catch (Exception e) { failed = new List<string> { e.Message }; }
         finally { _busy = false; _running = null; _progress.Visibility = Visibility.Collapsed; }
+        load.Done(failed.Count == 0 ? $"Режим «{m.Title}» включен" : $"«{m.Title}»: не все получилось", failed.Count == 0 ? LoadResult.Ok : LoadResult.Warn);
         _result.Text = failed.Count == 0 ? $"Режим «{m.Title}» включен" : $"Режим «{m.Title}»: не получилось ({string.Join(", ", failed)}). Подробности в журнале";
         _result.SetResourceReference(TextBlock.ForegroundProperty, failed.Count == 0 ? "Ok" : "Warn");
         _result.Visibility = Visibility.Visible;

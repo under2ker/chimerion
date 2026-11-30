@@ -121,6 +121,8 @@ public partial class SettingsWindow : Window
         // В режиме скрытия данных путь без имени пользователя Windows
         DataPathText.Text = PrivacyGuard.Enabled ? Storage.Dir.Replace(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "%USERPROFILE%", StringComparison.OrdinalIgnoreCase) : Storage.Dir;
         BuildColors();
+        BuildLoadingPage();
+        Loading.RegisterBottomPanel(FooterBar); // облачко загрузки встает над кнопками «Сохранить» и «Отмена»
         (_settings.Language == "en" ? LangEn : LangRu).IsChecked = true;
         // Открывается вкладка, на которой окно закрыли в прошлый раз
         ((System.Windows.Controls.RadioButton)Nav.Children[Math.Clamp(_lastTab, 0, Nav.Children.Count - 1)]).IsChecked = true;
@@ -162,7 +164,7 @@ public partial class SettingsWindow : Window
     private readonly List<(string Tab, FrameworkElement Block, System.Windows.Controls.Panel Home, int Index)> _extras = new();
 
     /// <summary>Вкладки без правой колонки: их содержимое само занимает всю ширину.</summary>
-    private static readonly HashSet<string> WideTabs = new() { "About", "Look", "Watch" };
+    private static readonly HashSet<string> WideTabs = new() { "About", "Look", "Watch", "Loading" };
 
     /// <summary>
     /// Правая колонка до края страницы: выноска или собственный блок вкладки. На узкой странице колонки нет,
@@ -394,7 +396,9 @@ public partial class SettingsWindow : Window
         {
             IsEnabled = false; // пока идет запрос прав и планировщик, второй раз не нажать
             ErrorText.Text = "Настраиваю автозапуск…";
+            var load = Loading.Begin(this, "Настраиваю автозапуск…", "Настраиваю…");
             var ok = await AutoStart.SetAsync(AutoStartBox.IsChecked == true);
+            load.Done(ok ? "Автозапуск настроен" : "Автозапуск не изменен", ok ? LoadResult.Ok : LoadResult.Bad);
             IsEnabled = true;
             ErrorText.Text = "";
             if (!ok)

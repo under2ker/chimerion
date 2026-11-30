@@ -54,7 +54,6 @@ internal sealed class ToolsWindow
         public TextBlock State = null!, Next = null!, Version = null!, Message = null!, Stage = null!;
         public WrapPanel Actions = null!;
         public StackPanel Progress = null!;
-        public ProgressBar Bar = null!;
         /// <summary>Куда человек перевел переключатель, пока это выполняется.</summary>
         public bool? Target;
     }
@@ -161,7 +160,33 @@ internal sealed class ToolsWindow
     {
         _status[t.Id] = text;
         if (error) _errors.Add(t.Id); else _errors.Remove(t.Id);
+        if (_busy && _busyTool == t) LoadingStep(text);
         Render();
+    }
+
+    /// <summary>Облачко загрузки действия с инструментом (заменило полосу в карточке).</summary>
+    private LoadingOp? _load;
+
+    private static string LoadingTitle(Tool t, string verb) => verb switch
+    {
+        "Включение" => $"Включаю {t.Title}…",
+        "Выключение" => $"Выключаю {t.Title}…",
+        "Удаление" => "Удаляю службу zapret…",
+        "Обновление" => $"Обновляю {t.Title}…",
+        "Подбор" => "Подбираю стратегию…",
+        "Настройка" => "Сохраняю настройки обхода…",
+        _ => $"{t.Title}: выполняю…",
+    };
+
+    /// <summary>Шаг действия: «42%» и «3 из 20» становятся ходом в облачке, остальное — пояснением.</summary>
+    private void LoadingStep(string text)
+    {
+        if (_load == null || text.Length == 0) return;
+        var of = System.Text.RegularExpressions.Regex.Match(text, @"(\d+) из (\d+)");
+        var pct = System.Text.RegularExpressions.Regex.Match(text, @"(\d{1,3})%");
+        _load.Detail(text);
+        if (of.Success && int.TryParse(of.Groups[1].Value, out var n) && int.TryParse(of.Groups[2].Value, out var total) && total > 0) _load.Progress(n, total);
+        else if (pct.Success && int.TryParse(pct.Groups[1].Value, out var p)) _load.Percent(p / 100.0);
     }
 
     /// <summary>Действие с инструментом: кнопки блокируются, ход работы пишется в карточку, итог в журнал.</summary>
@@ -172,6 +197,9 @@ internal sealed class ToolsWindow
         _busyTool = t;
         _verb = verb;
         _status.Remove(t.Id);
+        var load = _load = Loading.Begin(_w, LoadingTitle(t, verb), verb + "…");
+        string? loadResult = null;
+        var loadKind = LoadResult.Ok;
         Render();
         var progress = new Progress<string>(s => SetStatus(t, s, false));
         try
@@ -179,11 +207,14 @@ internal sealed class ToolsWindow
             await action(progress);
             SetStatus(t, done, false);
             _log($"{t.Title}: {done.ToLowerInvariant()}");
+            loadResult = $"{t.Title}: {done}";
         }
-        catch (ToolException e) { SetStatus(t, e.Message, true); _log($"{t.Title}: {e.Message}"); }
-        catch (Exception e) { SetStatus(t, "Ошибка: " + e.Message, true); _log($"{t.Title}: ошибка {e.Message}"); }
+        catch (ToolException e) { SetStatus(t, e.Message, true); _log($"{t.Title}: {e.Message}"); (loadResult, loadKind) = ($"{t.Title}: не получилось", LoadResult.Bad); }
+        catch (Exception e) { SetStatus(t, "Ошибка: " + e.Message, true); _log($"{t.Title}: ошибка {e.Message}"); (loadResult, loadKind) = ($"{t.Title}: ошибка", LoadResult.Bad); }
         finally
         {
+            _load = null;
+            load.Done(loadResult, loadKind);
             _busy = false;
             _busyTool = null;
             foreach (var c in _cards) c.Target = null;
@@ -244,10 +275,10 @@ internal sealed class ToolsWindow
                                : "Ускоряет YouTube, Discord и сайты из вашего списка. Нужны права администратора", Near);
         c.Next = Ui.Steps("", Near);
         c.Actions = new WrapPanel { Margin = new Thickness(0, Gap, 0, 0) };
-        c.Bar = new ProgressBar { Minimum = 0, Maximum = 100, Margin = new Thickness(0, Gap, 0, 0) };
+        // Полосу хода в карточке заменило облачко загрузки внизу окна; в карточке остается текст шага
         c.Stage = Ui.Hint("", Near);
         c.Progress = new StackPanel { Visibility = Visibility.Collapsed };
-        c.Progress.Children.Add(c.Bar); c.Progress.Children.Add(c.Stage);
+        c.Progress.Children.Add(c.Stage);
         c.Message = Ui.Hint("", Near);
         c.Version = Ui.Hint("", 0).With(h => h.FontSize = 11);
         var footer = new Border { BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(0, 12, 0, 0), Margin = new Thickness(0, Gap, 0, 0), Child = c.Version }
@@ -390,16 +421,12 @@ internal sealed class ToolsWindow
         if (busyHere)
         {
             c.Progress.Visibility = Visibility.Visible;
-            var pct = System.Text.RegularExpressions.Regex.Match(st, @"(\d{1,3})%");
-            if (pct.Success) { c.Bar.IsIndeterminate = false; Ui.SetProgress(c.Bar, int.Parse(pct.Groups[1].Value)); }
-            else c.Bar.IsIndeterminate = true;
             c.Stage.Text = st.Length > 0 ? st : $"{_verb}…";
             c.Message.Visibility = Visibility.Collapsed;
         }
         else
         {
             c.Progress.Visibility = Visibility.Collapsed;
-            c.Bar.IsIndeterminate = false;
             // Служба zapret важнее итога прошлого действия: пока она стоит, обход не включится
             if (service) st = ZapretTool.ServiceCardText;
             c.Message.Text = st;
@@ -560,6 +587,9 @@ internal sealed class ToolsWindow
         _status.Remove(z.Id);
         _pickCts = new CancellationTokenSource();
         _pick = null;
+        var load = _load = Loading.Begin(_w, LoadingTitle(z, "Подбор"), "Подбираю…", "Проверяю, какая открывает YouTube и Discord");
+        string? loadResult = null;
+        var loadKind = LoadResult.Ok;
         _log("zapret: подбор стратегии");
         try
         {
@@ -582,18 +612,22 @@ internal sealed class ToolsWindow
                 : $"Лучшая: {best.Title}, открылось {best.Score} из {best.MaxScore}. Включите ее в итогах ниже";
             SetStatus(z, text, best == null);
             _log("zapret: подбор завершен. " + text);
+            (loadResult, loadKind) = best == null ? ("Рабочая стратегия не нашлась", LoadResult.Warn) : ($"Лучшая: {best.Title}", LoadResult.Ok);
         }
-        catch (OperationCanceledException) { SetStatus(z, "Подбор остановлен, прежняя стратегия возвращена", false); }
-        catch (ToolException e) { SetStatus(z, e.Message, true); }
+        catch (OperationCanceledException) { SetStatus(z, "Подбор остановлен, прежняя стратегия возвращена", false); (loadResult, loadKind) = ("Подбор остановлен", LoadResult.Cancel); }
+        catch (ToolException e) { SetStatus(z, e.Message, true); (loadResult, loadKind) = ("Подбор не удался", LoadResult.Bad); }
         catch (Exception e)
         {
             // Раньше прочая ошибка терялась (вызов «_ = PickAsync»), и в карточке было пусто (аудит T-11)
             SupportTrace.Write("zapret: сбой подбора: " + SupportTrace.Error(e));
             SetStatus(z, "Подбор прервался: " + e.Message, true);
             _log("zapret: подбор прервался: " + e.Message);
+            (loadResult, loadKind) = ("Подбор прервался", LoadResult.Bad);
         }
         finally
         {
+            _load = null;
+            load.Done(loadResult, loadKind);
             _busy = false;
             _busyTool = null;
             _pickCts = null;

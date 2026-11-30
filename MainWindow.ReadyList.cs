@@ -14,9 +14,11 @@ public partial class MainWindow
     {
         var ct = BeginWork();
         int purgeStart = _purgeTotal;
+        using var load = Loading.Begin(this, "Загружаю готовый список…", "Загружаю…", "С сервера CHIMERION");
+        string? loadResult = null;
+        var loadKind = LoadResult.Ok;
         try
         {
-            ShowBusyBar();
             ProgressText.Text = "Загружаю готовый список с сервера CHIMERION…";
             List<Crowd.Found> found;
             try { found = await Crowd.DiscoverAsync(ct); }
@@ -24,6 +26,7 @@ public partial class MainWindow
             {
                 Log($"Готовый список: сервер не ответил ({ex.GetBaseException().Message})");
                 ShowToast("Сервер CHIMERION не ответил. Попробуйте позже или нажмите «Найти новые серверы»", "Warn");
+                (loadResult, loadKind) = ("Сервер CHIMERION не ответил", LoadResult.Bad);
                 return;
             }
             var keys = _servers.Select(Crowd.KeyOf).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -50,6 +53,7 @@ public partial class MainWindow
                     skippedJunk > 0 ? $"все {total} уже в списке или не отвечали у вас за последние сутки" : $"все {total} уже в вашем списке";
                 Log($"Готовый список: новых нет, {why}");
                 ShowToast($"Новых серверов нет: {why}");
+                loadResult = "Новых серверов нет";
                 return;
             }
             Log($"Готовый список: с сервера CHIMERION {total}, новых {added.Count}. Проверяю");
@@ -58,8 +62,8 @@ public partial class MainWindow
             var checker = new ServerChecker(_settings);
             using var gate = new SemaphoreSlim(Math.Clamp(_settings.Parallelism, 4, 24));
             int done = 0;
-            WorkBar.IsIndeterminate = false;
-            WorkBar.Maximum = added.Count;
+            load.Stage("Проверяю готовый список…", "Новые серверы с сервера CHIMERION", "Проверяю…");
+            load.Progress(0, added.Count);
             async Task CheckAsync(DnsServer s)
             {
                 try
@@ -73,7 +77,8 @@ public partial class MainWindow
                 finally
                 {
                     int n = Interlocked.Increment(ref done);
-                    _ = Dispatcher.InvokeAsync(() => { Ui.SetProgress(WorkBar, n); ProgressText.Text = $"Проверка готового списка: {n} из {added.Count}"; });
+                    load.Progress(n, added.Count);
+                    _ = Dispatcher.InvokeAsync(() => { ProgressText.Text = $"Проверка готового списка: {n} из {added.Count}"; });
                 }
             }
             await Task.WhenAll(added.Select(CheckAsync).ToArray());
@@ -85,8 +90,9 @@ public partial class MainWindow
             int purged = _purgeTotal - purgeStart;
             Log($"Готовый список: работают у вас {working} из {added.Count}" + (purged > 0 ? $", не ответили и убраны {purged}" : ""));
             ShowToast($"Готовый список: добавлено {added.Count}, работают {working}");
+            (loadResult, loadKind) = ($"Добавлено {added.Count}, работают {working}", working > 0 ? LoadResult.Ok : LoadResult.Warn);
         }
-        catch (OperationCanceledException) { Log("Загрузка готового списка остановлена"); }
-        finally { EndWork(); }
+        catch (OperationCanceledException) { Log("Загрузка готового списка остановлена"); (loadResult, loadKind) = ("Загрузка остановлена", LoadResult.Cancel); }
+        finally { EndWork(); load.Done(loadResult, loadKind); }
     }
 }

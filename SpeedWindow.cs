@@ -28,7 +28,8 @@ internal sealed class SpeedWindow
     private readonly Gauge _down = new("Скачивание"), _up = new("Отправка");
     private readonly TextBlock _ping = Value("—"), _jitter = Value("—"), _source = Small("—");
     private readonly TextBlock _dnsMedian = Value("—"), _dnsSlow = Value("—"), _dnsRate = Value("—"), _dnsGrade = Value("—"), _dnsNote = Small("Подключите Smart DNS, чтобы измерить его скорость");
-    private readonly ProgressBar _bar = new() { Height = 4, Maximum = 1, Margin = new Thickness(0, 14, 0, 0), Visibility = Visibility.Hidden };
+    /// <summary>Облачко загрузки теста (заменило полосу под шкалами): этап, доля этапа и итог.</summary>
+    private LoadingOp? _load;
     private readonly TextBlock _state = Small("Замер скачает и отправит до нескольких сотен мегабайт");
     private readonly Steps _steps = new("Пинг", "Скачивание", "Отправка", "DNS");
     private readonly Button _run, _show;
@@ -109,7 +110,6 @@ internal sealed class SpeedWindow
         var speedBody = new StackPanel();
         speedBody.Children.Add(_steps.View);
         speedBody.Children.Add(speed.With(g => g.Margin = new Thickness(0, 14, 0, 6)));
-        speedBody.Children.Add(_bar);
         speedBody.Children.Add(_uses.With(p => p.Margin = new Thickness(0, 12, 0, 0)));
         body.Children.Add(Ui.Card(speedBody, bottom: 0).With(c => c.Padding = new Thickness(20, 18, 20, 18)));
         RenderUses(null);
@@ -232,8 +232,10 @@ internal sealed class SpeedWindow
         if (_cts != null) { _cts.Cancel(); return; }
         using var cts = _cts = new CancellationTokenSource();
         _run.Content = Loc.T("Остановить");
-        _bar.Visibility = Visibility.Visible;
-        _bar.IsIndeterminate = true;
+        var load = _load = Loading.Begin(_w, "Выбираю сервер замера…", "Готовлю…", "Тест скорости");
+        SpeedPhase? phase = null;
+        string? loadResult = null;
+        var loadKind = LoadResult.Ok;
         _down.Reset(); _up.Reset();
         _ping.Text = _jitter.Text = _source.Text = "—";
         _dnsGrade.Text = _dnsMedian.Text = _dnsSlow.Text = _dnsRate.Text = "—";
@@ -244,8 +246,8 @@ internal sealed class SpeedWindow
         var progress = new Progress<SpeedProgress>(p =>
         {
             _state.Text = Loc.T(labels[p.Phase]);
-            _bar.IsIndeterminate = false;
-            _bar.Value = p.Fraction;
+            if (phase != p.Phase) { phase = p.Phase; load.Stage(labels[p.Phase], $"Шаг {(int)p.Phase + 1} из 4", "Измеряю…"); }
+            load.Percent(p.Fraction);
             _steps.Active((int)p.Phase);
             _down.Live(p.Phase == SpeedPhase.Download);
             _up.Live(p.Phase == SpeedPhase.Upload);
@@ -266,18 +268,27 @@ internal sealed class SpeedWindow
             await MeasureDnsAsync(cts.Token);
             _steps.Active(4);
             _state.Text = Loc.T($"Готово, замер {DateTime.Now:HH:mm}");
+            loadResult = r.DownMbit is { } d && r.UpMbit is { } u
+                ? $"Скачивание {d:0.#}, отправка {u:0.#} Мбит/с" : "Тест скорости закончен";
         }
-        catch (OperationCanceledException) { if (!cts.IsCancellationRequested) { } else { _state.Text = Loc.T("Тест остановлен"); } _steps.Reset(); }
+        catch (OperationCanceledException)
+        {
+            if (!cts.IsCancellationRequested) (loadResult, loadKind) = ("Серверы замера недоступны", LoadResult.Bad);
+            else { _state.Text = Loc.T("Тест остановлен"); (loadResult, loadKind) = ("Тест остановлен", LoadResult.Cancel); }
+            _steps.Reset();
+        }
         catch (Exception e)
         {
+            (loadResult, loadKind) = ("Тест не удался", LoadResult.Bad);
             _state.Text = Loc.T("Тест не удался, подробности в журнале");
             _log("Тест скорости не удался: " + e.Message);
             _steps.Reset();
         }
         _cts = null;
+        _load = null;
+        load.Done(loadResult, loadKind);
         if (_open != this) return;
         _down.Live(false); _up.Live(false);
-        _bar.Visibility = Visibility.Hidden;
         _run.Content = Loc.T("Запустить тест");
     }
 
@@ -296,7 +307,7 @@ internal sealed class SpeedWindow
     {
         if (_server is not { } s) { _dnsNote.Text = Loc.T("Smart DNS не подключен: его скорость не измерялась"); return; }
         _state.Text = Loc.T("Измеряю скорость DNS…");
-        _bar.IsIndeterminate = true;
+        _load?.Stage("Измеряю скорость DNS…", s.DisplayName, "Измеряю…");
         var checker = new ServerChecker(_settings);
         ShowDns(await SpeedTest.MeasureAsync((host, token) => checker.ResolveViaAsync(s, host, token), ct));
     }

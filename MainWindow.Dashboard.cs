@@ -48,14 +48,12 @@ public partial class MainWindow
     private bool _dashboardSyncing; // обновление переключателей из кода не должно запускать действия
     private Grid _dashboardHeroBadge = null!;
     private Border _dashboardHeroGlow = null!;
-    private Ellipse _dashboardSpinner = null!, _dashboardRipple = null!;
-    private readonly RotateTransform _dashboardSpin = new();
+    private Ellipse _dashboardRipple = null!;
     private readonly ScaleTransform _dashboardRippleScale = new();
     /// <summary>Что человек попросил переключателем, пока это выполняется: переключатель стоит там, куда его перевели.</summary>
     private bool? _dashboardPowerTarget;
     private (Tool Tool, bool On)? _dashboardToolTarget;
     private bool? _dashboardShownOn;
-    private bool _dashboardSpinning;
 
     /// <summary>Платный CHIMERION DNS на главной: небольшая золотая кнопка со звездой, цена и состав в подсказке и в окне описания.</summary>
     private static Button DashboardPromo()
@@ -109,14 +107,12 @@ public partial class MainWindow
         _dashboardHeroMark = new Controls.Icon { Kind = "circle-check", Size = 28, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         _dashboardHeroIcon = new Border { Width = 54, Height = 54, CornerRadius = new CornerRadius(27), Child = _dashboardHeroMark,
                                           HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        // Волна при включении и бегущее кольцо, пока защита включается или выключается
+        // Волна при включении
         _dashboardRipple = new Ellipse { Width = 54, Height = 54, Opacity = 0, IsHitTestVisible = false, RenderTransformOrigin = new Point(.5, .5), RenderTransform = _dashboardRippleScale };
         _dashboardRipple.SetResourceReference(Shape.FillProperty, "Ok");
-        _dashboardSpinner = new Ellipse { Width = 64, Height = 64, StrokeThickness = 3, Opacity = 0, IsHitTestVisible = false, StrokeDashCap = PenLineCap.Round,
-                                          StrokeDashArray = new DoubleCollection { 16, 64 }, RenderTransformOrigin = new Point(.5, .5), RenderTransform = _dashboardSpin };
-        _dashboardSpinner.SetResourceReference(Shape.StrokeProperty, "Accent");
         _dashboardHeroBadge = new Grid { Width = 66, Height = 66, Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
-        _dashboardHeroBadge.Children.Add(_dashboardRipple); _dashboardHeroBadge.Children.Add(_dashboardSpinner); _dashboardHeroBadge.Children.Add(_dashboardHeroIcon);
+        // Кольцо-крутилка вокруг значка заменено облачком загрузки внизу окна: ход подключения виден там
+        _dashboardHeroBadge.Children.Add(_dashboardRipple); _dashboardHeroBadge.Children.Add(_dashboardHeroIcon);
         DockPanel.SetDock(_dashboardHeroBadge, Dock.Left); heroTop.Children.Add(_dashboardHeroBadge);
         var heroText = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         _dashboardTitle = new TextBlock { FontSize = 26, FontWeight = FontWeights.Bold, TextWrapping = TextWrapping.Wrap };
@@ -545,7 +541,6 @@ public partial class MainWindow
         Ui.FadeBrush(_dashboardHeroIcon, Border.BackgroundProperty, on && settled ? "Ok" : "Surface2", 420);
         _dashboardHeroMark.Kind = on && settled ? "circle-check" : "shield-check";
         _dashboardHeroMark.SetResourceReference(Controls.Icon.ForegroundProperty, on && settled ? "OnToggle" : switching ? "Accent" : "Muted");
-        DashboardSpinner(switching);
         if (settled && _dashboardShownOn != on)
         {
             if (_dashboardShownOn != null) { Ui.Pop(_dashboardHeroIcon, .7); if (on) DashboardRipple(); }
@@ -670,24 +665,6 @@ public partial class MainWindow
         if (_dashboardHeroGlow.Tag is double d && d == to) return;
         _dashboardHeroGlow.Tag = to;
         _dashboardHeroGlow.BeginAnimation(OpacityProperty, new DoubleAnimation(to, Ui.Motion(600)) { EasingFunction = new QuadraticEase() });
-    }
-
-    /// <summary>Кольцо вокруг значка крутится, пока защита включается или выключается, потом плавно гаснет.</summary>
-    private void DashboardSpinner(bool on)
-    {
-        if (on == _dashboardSpinning) return;
-        _dashboardSpinning = on;
-        if (on)
-        {
-            if (Ui.Animate) _dashboardSpin.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(0, 360, TimeSpan.FromMilliseconds(950)) { RepeatBehavior = RepeatBehavior.Forever });
-            _dashboardSpinner.BeginAnimation(OpacityProperty, new DoubleAnimation(1, Ui.Motion(200)));
-        }
-        else
-        {
-            var fade = new DoubleAnimation(0, Ui.Motion(350));
-            fade.Completed += (_, _) => { if (!_dashboardSpinning) _dashboardSpin.BeginAnimation(RotateTransform.AngleProperty, null); };
-            _dashboardSpinner.BeginAnimation(OpacityProperty, fade);
-        }
     }
 
     /// <summary>Защита включилась: от значка расходится мягкая волна.</summary>
@@ -819,11 +796,8 @@ public partial class MainWindow
         IsHitTestVisible = false, Value = 50
     };
 
-    private static void DashboardCheckProgressState(ProgressBar bar, bool checking)
-    {
-        bar.Visibility = checking ? Visibility.Visible : Visibility.Hidden;
-        bar.IsIndeterminate = checking && SystemParameters.ClientAreaAnimation;
-    }
+    /// <summary>Полоска остается пустым местом (ряды карточек не сдвигаются): ход проверки показывает облачко загрузки.</summary>
+    private static void DashboardCheckProgressState(ProgressBar bar, bool checking) => bar.Visibility = Visibility.Hidden;
 
     private void DashboardMessage(string? message, bool error = false)
     {
@@ -850,27 +824,39 @@ public partial class MainWindow
     {
         if (_dashboardChecking || _busyConn) return;
         _dashboardChecking = true; DashboardMessage("Проверяю подключение и сервисы…");
+        using var load = Loading.Begin(this, "Проверяю нейросети…", "Проверяю…", "Подключение, DNS и доступ к сервисам");
         try
         {
             var snap = await ConnectionProbe.TakeAsync(_settings, leakTest: true);
             if (_after == null && _before == null) _before = snap; else _after = snap;
             ShowCompare(); SetTraySnapshot(snap); DashboardMessage("Проверка завершена.");
+            load.Done("Проверка завершена");
         }
-        catch (Exception ex) { Log("Ошибка проверки подключения: " + ex.Message); DashboardMessage("Проверка не удалась: " + ex.Message, true); }
+        catch (Exception ex) { Log("Ошибка проверки подключения: " + ex.Message); DashboardMessage("Проверка не удалась: " + ex.Message, true); load.Done("Проверка не удалась", LoadResult.Bad); }
         finally { _dashboardChecking = false; RefreshDashboard(); }
     }
     private async Task DashboardSitesAsync()
     {
         if (_dashboardSitesChecking) return;
         _dashboardSitesChecking = true; DashboardMessage("Проверяю YouTube, Discord и сайт Telegram…");
+        using var load = Loading.Begin(this, "Проверяю сайты…", "Проверяю…", "YouTube, Discord и сайт Telegram");
         try
         {
             var hosts = new[] { "youtube.com", "discord.com", "t.me" };
-            var results = await Task.WhenAll(hosts.Select(h => SiteWatch.CheckAsync(h, false, allowOutside: true, CancellationToken.None)));
+            int finished = 0;
+            load.Progress(0, hosts.Length);
+            var results = await Task.WhenAll(hosts.Select(async h =>
+            {
+                var r = await SiteWatch.CheckAsync(h, false, allowOutside: true, CancellationToken.None);
+                load.Progress(Interlocked.Increment(ref finished), hosts.Length);
+                return r;
+            }));
             for (int i = 0; i < hosts.Length; i++) _dashboardSiteResults[hosts[i]] = (results[i].Item1, DateTime.Now);
             DashboardMessage("Проверка сайтов завершена.");
+            int open = results.Count(r => r.Item1 == SiteWatch.Verdict.Ok);
+            load.Done($"Открываются {open} из {hosts.Length}", open == hosts.Length ? LoadResult.Ok : LoadResult.Warn);
         }
-        catch (Exception ex) { Log("Проверка сайтов: " + ex.Message); DashboardMessage("Не удалось проверить сайты: " + ex.Message, true); }
+        catch (Exception ex) { Log("Проверка сайтов: " + ex.Message); DashboardMessage("Не удалось проверить сайты: " + ex.Message, true); load.Done("Не удалось проверить сайты", LoadResult.Bad); }
         finally { _dashboardSitesChecking = false; RefreshDashboard(); }
     }
     private async Task DashboardToolAsync(Tool tool)
@@ -880,17 +866,20 @@ public partial class MainWindow
         bool running = tool.IsRunning();
         if (tool is TgProxyTool tg && tg.ForeignCopyRunning() || tool is ZapretTool && running && !tool.State.Enabled) return;
         _dashboardToolBusy = true; DashboardMessage($"{tool.Title}: выполняется…");
+        using var load = Loading.Begin(this, running ? $"Выключаю {tool.Title}…" : $"Запускаю {tool.Title}…", running ? "Выключаю…" : "Запускаю…");
         try
         {
-            if (running) { await tool.DisableAsync(); Log($"{tool.Title}: выключено"); DashboardMessage($"{tool.Title}: выключено"); }
+            if (running) { await tool.DisableAsync(); Log($"{tool.Title}: выключено"); DashboardMessage($"{tool.Title}: выключено"); load.Done($"{tool.Title}: выключено"); }
             else
             {
-                await tool.EnableAsync(new Progress<string>(p => DashboardMessage($"{tool.Title}: {p}")), CancellationToken.None);
+                await tool.EnableAsync(new Progress<string>(p => { DashboardMessage($"{tool.Title}: {p}"); load.Detail(p); }), CancellationToken.None);
                 Log($"{tool.Title}: включено"); DashboardMessage($"{tool.Title}: включено");
+                load.Done($"{tool.Title}: включено");
             }
         }
         catch (Exception ex)
         {
+            load.Done($"{tool.Title}: не получилось", LoadResult.Bad);
             Log($"{tool.Title}: {ex.Message}"); DashboardMessage($"{tool.Title}: {ex.Message}", true);
             if (DashboardHost.Visibility != Visibility.Visible) ShowToast($"{tool.Title}: {ex.Message}", "Warn");
         }
