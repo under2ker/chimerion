@@ -51,6 +51,17 @@ public static class BypassCatalog
         public string Updated { get; set; } = "";
         public string Source { get; set; } = "";
         public List<Group> Groups { get; set; } = new();
+        /// <summary>Проверенные владельцем версии zapret и TG WS Proxy (аудит T-13). Старые программы поле не читают.</summary>
+        public List<ToolPin> Tools { get; set; } = new();
+    }
+
+    /// <summary>Файл релиза сторонней программы, проверенный владельцем: репозиторий, тег, имя файла и SHA-256.</summary>
+    public sealed class ToolPin
+    {
+        public string Repo { get; set; } = "";
+        public string Version { get; set; } = "";
+        public string Asset { get; set; } = "";
+        public string Sha256 { get; set; } = "";
     }
 
     private sealed class Cache

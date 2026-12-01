@@ -93,6 +93,7 @@ public abstract class Tool
         progress.Report("Смотрю последний релиз на GitHub…");
         var r = await CheckAsync(ct);
         var asset = PickAsset(r) ?? throw new ToolException($"В релизе {r.Tag} нет файла для Windows");
+        await EnsureVettedAsync(r, asset, ct);
         var file = await GitHubRelease.DownloadVerifiedAsync(asset, progress, ct);
         var wasRunning = RunningOurs();
         if (wasRunning) { progress.Report("Останавливаю…"); await StopAsync(); }
@@ -102,6 +103,38 @@ public abstract class Tool
         State.Version = r.Version.ToString();
         SaveState();
         if (wasRunning) { progress.Report("Запускаю…"); await StartAsync(); }
+    }
+
+    /// <summary>
+    /// Вопрос человеку, ставить ли версию, которой нет в проверенных (аудит T-13). Задает главное окно; без него
+    /// (тесты, фоновые копии) непроверенная версия не ставится.
+    /// </summary>
+    public static Func<Tool, Release, Task<bool>>? ConfirmUnverified;
+
+    /// <summary>Подписанный каталог с проверенными версиями. Подменяется в тестах.</summary>
+    internal static Func<CancellationToken, Task<Dnex.Services.BypassCatalog.Data?>> LoadPins = ct => Dnex.Services.BypassCatalog.LoadAsync(ct);
+
+    /// <summary>
+    /// Аудит T-13: раньше файл сверялся только с суммой, которую дает GitHub. Если аккаунт автора или релиз взломают,
+    /// подмена поставилась бы и zapret запустился бы с правами администратора. Теперь версия и сумма сверяются со
+    /// списком проверенных в подписанном каталоге (bypass.json, поле tools). Та же версия с другой суммой — отказ;
+    /// версии в списке нет — только после явного согласия человека.
+    /// </summary>
+    internal async Task EnsureVettedAsync(Release r, ReleaseAsset asset, CancellationToken ct)
+    {
+        Dnex.Services.BypassCatalog.Data? catalog = null;
+        try { catalog = await LoadPins(ct); }
+        catch (Exception) when (!ct.IsCancellationRequested) { }
+        static string Hex(string? s) => (s ?? "").Replace("sha256:", "", StringComparison.OrdinalIgnoreCase).Trim();
+        var pin = catalog?.Tools.FirstOrDefault(p => p.Repo.Equals(Repo, StringComparison.OrdinalIgnoreCase)
+                                                     && p.Version == r.Tag && p.Asset.Equals(asset.Name, StringComparison.OrdinalIgnoreCase));
+        if (pin != null)
+        {
+            if (Hex(pin.Sha256).Equals(Hex(asset.Sha256), StringComparison.OrdinalIgnoreCase)) return;
+            throw new ToolException($"Файл {asset.Name} версии {r.Tag} на GitHub отличается от проверенного разработчиком CHIMERION. Установка отменена: возможно, релиз подменили");
+        }
+        if (ConfirmUnverified is not { } ask || !await ask(this, r))
+            throw new ToolException($"Версия {r.Tag} еще не проверена разработчиком CHIMERION, установка отменена");
     }
 
     /// <summary>Включить по кнопке: установить, если еще нет, и запустить. Запоминается для следующих запусков CHIMERION.</summary>

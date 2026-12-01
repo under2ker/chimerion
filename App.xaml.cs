@@ -81,6 +81,7 @@ public partial class App : Application
                 Dnex.Services.SupportTrace.Write("Аварийное завершение: " + Dnex.Services.SupportTrace.Error(error));
                 // Падение вне окна раньше попадало только в подробный журнал, а в error.log и отчет — нет (аудит P-11)
                 Dnex.Services.ErrorLog.Append($"{DateTime.Now:u} Аварийное завершение: {PrivacyGuard.Scrub(error.ToString())}\n");
+                Dnex.Services.UpdateHealth.NoteError();
             }
             Dnex.Services.SupportTrace.Flush();
         };
@@ -152,6 +153,7 @@ public partial class App : Application
         Dnex.Services.SupportTrace.Write("Ошибка интерфейса: " + Dnex.Services.SupportTrace.Error(e.Exception));
         Dnex.Services.SupportTrace.Flush();
         Dnex.Services.ErrorLog.Append($"{DateTime.Now:u} {PrivacyGuard.Scrub(e.Exception.ToString())}\n");
+        Dnex.Services.UpdateHealth.NoteError(); // новая версия с ошибкой не подтверждается (аудит U-15)
         e.Handled = true;
         // Ошибка из таймера повторялась бы каждые несколько секунд и открывала пачку окон (аудит UI-13): пока окно
         // об ошибке открыто, следующие только пишутся в error.log

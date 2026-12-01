@@ -3228,5 +3228,17 @@
  "Списки сайтов обновлены, применятся при следующем включении обхода": "Site lists updated, they will apply the next time the bypass is turned on",
  "Списки сайтов обновлены, обход перезапущен": "Site lists updated, the bypass was restarted",
  "Списки сайтов обновлены, но обход не перезапустился. Включите его снова": "Site lists updated, but the bypass did not restart. Turn it on again",
- "Фоновое обновление списков не удалось: {0}": "Background list update failed: {0}"
+ "Фоновое обновление списков не удалось: {0}": "Background list update failed: {0}",
+ "Обновление до {0} подтверждено: {1} минут без ошибок": "Update to {0} confirmed: {1} minutes without errors",
+ "Версия {0} работала с проблемами ({1}), обновление не подтверждено. Если так будет {2} запуска подряд, программа вернет прежнюю версию": "Version {0} ran with problems ({1}), the update is not confirmed. If this happens {2} launches in a row, the app will restore the previous version",
+ "ошибок: {0}": "errors: {0}",
+ "окно не отвечало: {0} раз": "window did not respond: {0} times",
+ "Не удалось получить подпись релиза: ни один адрес не ответил": "Could not get the release signature: no address responded",
+ "Версия {0} еще не проверена": "Version {0} is not verified yet",
+ "«{0}» вышел в новой версии {1} у автора на GitHub, но разработчик CHIMERION ее еще не проверил. Обычно это просто свежая версия. Если не спешите, нажмите «Не сейчас»: проверенная версия придет с обновлением списков.": "“{0}” has a new version {1} from its author on GitHub, but the CHIMERION developer has not verified it yet. Usually it is just a fresh release. If you are not in a hurry, press “Not now”: a verified version will arrive with the list update.",
+ "Поставить": "Install",
+ "{0}: поставлена непроверенная версия {1} по вашему согласию": "{0}: unverified version {1} installed with your consent",
+ "{0}: непроверенная версия {1} не поставлена": "{0}: unverified version {1} was not installed",
+ "Файл {0} версии {1} на GitHub отличается от проверенного разработчиком CHIMERION. Установка отменена: возможно, релиз подменили": "File {0} of version {1} on GitHub differs from the one verified by the CHIMERION developer. Installation cancelled: the release may have been tampered with",
+ "Версия {0} еще не проверена разработчиком CHIMERION, установка отменена": "Version {0} is not verified by the CHIMERION developer yet, installation cancelled"
 }

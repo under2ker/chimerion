@@ -1,0 +1,8 @@
+{
+  "note": "Проверенные владельцем CHIMERION версии сторонних программ (аудит T-13). DnexSign pins <папка catalog> переносит этот список в bypass.json (поле tools) и подписывает. Версия не из списка ставится только после вопроса человеку.",
+  "tools": [
+    { "repo": "Flowseal/zapret-discord-youtube", "version": "1.10.4", "asset": "zapret-discord-youtube-1.10.4.zip", "sha256": "291af673bd0238506f9548e0e94ca0abf244000f4c9a06960544fb01c5f97b34" },
+    { "repo": "Flowseal/tg-ws-proxy", "version": "v1.12.0", "asset": "TgWsProxy_windows.exe", "sha256": "859575ced24c65fadfa189bef8c75611f3f0a149633e553320434625fa84d67a" },
+    { "repo": "Flowseal/tg-ws-proxy", "version": "v1.12.0", "asset": "TgWsProxy_windows_arm64.exe", "sha256": "45f9641694572463f4d399e8080b31b9a0f6c2e5927a8cc54eef4eeae2cb8101" }
+  ]
+}

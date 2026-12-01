@@ -173,6 +173,8 @@ internal static class UpdateWindow
             catch (Exception e)
             {
                 var kind = (e as UpdateException)?.Kind ?? UpdateFailure.Unreachable;
+                // Версия с GitHub без верной подписи больше не перекрывает быстрые исправления (аудит U-13)
+                if (kind == UpdateFailure.BadSignature && info.Hotfix == null) UpdateChecker.MarkUnverified(info.Version);
                 load.Done("Обновление не установилось", LoadResult.Bad);
                 log((kind == UpdateFailure.BadSignature ? "Обновление отклонено, подпись или сумма неверны: " : "Обновление не установилось: ") + e.Message);
                 if (w.IsVisible) Failed(e.Message, kind);

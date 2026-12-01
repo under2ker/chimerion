@@ -45,7 +45,7 @@ public static class Updater
     public const string ReserveKey = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEyukjHknyv5Na/8Ld0OBYJM+J0W695X852YtZ6viKpO/dGloTLXb6QWLm/iJ3ZaTdwDEVtZEJHfreG5jOtSHQ1Q==";
 
     /// <summary>Сколько запусков подряд без подтверждения терпим, прежде чем вернуть старую версию.</summary>
-    private const int MaxUnconfirmedStarts = 3;
+    internal const int MaxUnconfirmedStarts = 3;
 
     /// <summary>Версия, уже установленная в этом сеансе и ждущая перезапуска.</summary>
     public static Version? Installed { get; private set; }
@@ -99,6 +99,11 @@ public static class Updater
         public int Starts { get; set; }
         /// <summary>Путь прежнего файла (DNEX.exe или CHIMERION.exe). Нет у обновлений, поставленных версиями до 0.1.27.</summary>
         public string? OldPath { get; set; }
+        /// <summary>Куда встает новая версия и где лежит ее распакованный файл: по ним запуск доделает замену после обрыва (аудит U-14).</summary>
+        public string? Target { get; set; }
+        public string? NewFile { get; set; }
+        /// <summary>Перед заменой сохранены settings.json и servers.json: откат вернет и их (аудит U-15).</summary>
+        public bool DataSaved { get; set; }
     }
     private static string TempDir => TempDirOverride ?? Path.Combine(Path.GetTempPath(), "CHIMERION-update");
 
@@ -145,6 +150,31 @@ public static class Updater
         return all;
     }
 
+    /// <summary>
+    /// Есть ли подпись у релиза v (аудит U-13): true — нашлась по одному из адресов, false — адреса ответили, но подписи
+    /// нет, null — не ответил ни один (нет связи).
+    /// </summary>
+    internal static async Task<bool?> ReleaseSignedAsync(Version v, CancellationToken ct)
+    {
+        bool answered = false;
+        foreach (var url in ReleaseFileUrls(SigUrl(v)))
+        {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(GitHubMirrors.AttemptTimeout);
+            try
+            {
+                using var resp = await Http.GetAsync(url, cts.Token);
+                answered = true;
+                if (!resp.IsSuccessStatusCode) continue;
+                var text = (await resp.Content.ReadAsStringAsync(cts.Token)).Trim();
+                try { if (text.Length > 0 && Convert.FromBase64String(text).Length > 0) return true; }
+                catch (FormatException) { }
+            }
+            catch (Exception) when (!ct.IsCancellationRequested) { }
+        }
+        return answered ? false : null;
+    }
+
     /// <summary>Запущена после установки обновления.</summary>
     public static bool StartedAfterUpdate =>
         Environment.GetCommandLineArgs().Any(a => a.Equals(AfterUpdateArg, StringComparison.OrdinalIgnoreCase));
@@ -180,6 +210,12 @@ public static class Updater
     public static bool OnStartup()
     {
         if (ProcessPath == null) return false;
+        // Замена оборвалась посередине (аудит U-14): доделать и запустить программу с ее места
+        if (RepairInterruptedSwap() is { } launch && !launch.Path.Equals(ExePath, StringComparison.OrdinalIgnoreCase))
+        {
+            Launch(new ProcessStartInfo(launch.Path, launch.Arg) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(launch.Path)! });
+            return true;
+        }
         try { if (File.Exists(NewPath)) File.Delete(NewPath); } catch (Exception) { }
         // Отложенные прежние файлы: и под своим именем, и под старым (после переименования DNEX.exe → CHIMERION.exe)
         foreach (var n in new[] { Name, "DNEX", "CHIMERION" }.Distinct(StringComparer.OrdinalIgnoreCase))
@@ -202,6 +238,7 @@ public static class Updater
             if (p.OldPath != null) File.Copy(source, restoreTo, overwrite: true);
             else File.Move(source, restoreTo, overwrite: true);
             if (!restoreTo.Equals(ExePath, StringComparison.OrdinalIgnoreCase)) Shortcuts.Retarget(ExePath, restoreTo);
+            if (p.DataSaved) RestoreData(); // новая версия могла переделать настройки на свой лад (аудит U-15)
             DeletePending();
             Launch(new ProcessStartInfo(restoreTo, RolledBackArg + p.To) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(restoreTo)! });
             return true;
@@ -218,6 +255,7 @@ public static class Updater
     {
         if (ProcessPath == null) return;
         DeletePending();
+        try { if (Directory.Exists(DataBackupDir)) Directory.Delete(DataBackupDir, recursive: true); } catch (Exception) { }
         try
         {
             Directory.CreateDirectory(BackupDir);
@@ -231,6 +269,72 @@ public static class Updater
         }
         catch (Exception) { }
         RenameToAppFile();
+    }
+
+    /// <summary>Эта копия — новая версия, которая еще не подтверждена (см. UpdateHealth).</summary>
+    public static bool AwaitingConfirmation => ProcessPath != null && LoadPending() is { } p && p.To == UpdateChecker.CurrentVersion.ToString(3);
+
+    /// <summary>Штатный выход до конца проверки без проблем: этот запуск не засчитывается как неудачный.</summary>
+    public static void ForgiveStart()
+    {
+        if (LoadPending() is not { } p || p.To != UpdateChecker.CurrentVersion.ToString(3)) return;
+        p.Starts = Math.Max(0, p.Starts - 1);
+        SavePending(p);
+    }
+
+    /// <summary>Файлы данных, которые новая версия может переделать на свой лад: копия перед обновлением, возврат при откате.</summary>
+    internal static readonly string[] DataFiles = { "settings.json", "servers.json" };
+    private static string DataBackupDir => Path.Combine(BackupDir, "before-update");
+
+    private static bool SaveData()
+    {
+        try
+        {
+            if (Directory.Exists(DataBackupDir)) Directory.Delete(DataBackupDir, recursive: true);
+            Directory.CreateDirectory(DataBackupDir);
+            foreach (var f in DataFiles)
+                if (File.Exists(Storage.PathOf(f))) File.Copy(Storage.PathOf(f), Path.Combine(DataBackupDir, f), overwrite: true);
+            return true;
+        }
+        catch (Exception) { return false; } // без копии обновление идет как раньше: откат вернет только exe
+    }
+
+    private static void RestoreData()
+    {
+        foreach (var f in DataFiles)
+            try { var b = Path.Combine(DataBackupDir, f); if (File.Exists(b)) File.Copy(b, Storage.PathOf(f), overwrite: true); }
+            catch (Exception) { }
+        try { Directory.Delete(DataBackupDir, recursive: true); } catch (Exception) { }
+    }
+
+    /// <summary>
+    /// Замена оборвалась (выключили свет между шагами): программы на месте нет. Если рядом лежит распакованная новая
+    /// версия, она встает на место; если нет, возвращается отложенная прежняя. Возвращает, что запустить, или null,
+    /// если доделывать нечего. Сработает в любой копии, например запущенной из backup\previous.exe (аудит U-14).
+    /// </summary>
+    internal static (string Path, string Arg)? RepairInterruptedSwap()
+    {
+        if (LoadPending() is not { Target: { } target, NewFile: { } newFile } p || File.Exists(target)) return null;
+        try
+        {
+            if (File.Exists(newFile))
+            {
+                File.Move(newFile, target);
+                if (p.OldPath != null && !p.OldPath.Equals(target, StringComparison.OrdinalIgnoreCase)) Shortcuts.Retarget(p.OldPath, target);
+                return (target, AfterUpdateArg);
+            }
+            var old = p.OldPath ?? target;
+            var stash = StashFor(old);
+            if (!File.Exists(old) && File.Exists(stash))
+            {
+                File.Move(stash, old);
+                try { File.SetAttributes(old, File.GetAttributes(old) & ~FileAttributes.Hidden); } catch (Exception) { }
+                DeletePending();
+                return (old, RelaunchArg);
+            }
+        }
+        catch (Exception) { }
+        return null;
     }
 
     /// <summary>
@@ -342,6 +446,28 @@ public static class Updater
         }
         catch (Exception e) when (!ct.IsCancellationRequested) { throw new UpdateException("Не удалось получить контрольную сумму с GitHub: " + Short(e)); }
 
+        // Подпись ищется по всем адресам, пока одна не подойдет к архиву (аудит U-11): раньше бралась первая ответившая,
+        // и устаревший или испорченный файл на одном зеркале останавливал обновление, хотя на соседнем лежал верный
+        var sigUrls = (hotfix != null ? HotfixChannel.SigUrls(hotfix) : ReleaseFileUrls(SigUrl(v, legacy))).ToList();
+        async Task<bool?> SignedAsync()
+        {
+            var data = await File.ReadAllBytesAsync(zipPath, ct);
+            bool answered = false;
+            try
+            {
+                await GitHubMirrors.GetStringAsync(Http, sigUrls, ct, t =>
+                {
+                    try { if (Convert.FromBase64String(t.Trim()).Length == 0) return false; }
+                    catch (FormatException) { return false; }
+                    answered = true;
+                    return VerifySignature(data, t, TrustedKey);
+                });
+                return true;
+            }
+            catch (Exception) when (!ct.IsCancellationRequested) { return answered ? false : null; }
+        }
+        bool signed = false;
+
         // 2–3. Архив с прогрессом и проверка суммы. Путь, с которого пришел поврежденный или чужой архив, пропускается
         Exception? lastError = null;
         bool mismatch = false, got = false;
@@ -354,6 +480,10 @@ public static class Updater
             await using (var fs = File.OpenRead(zipPath))
                 actual = Convert.ToHexString(await SHA256.HashDataAsync(fs, ct));
             if (actual == expected) { got = true; break; }
+            // Сумма — неподписанная подсказка: ее могло отдать устаревшее зеркало. Архив, к которому подходит подпись
+            // автора, ставится и так (аудит U-11)
+            progress.Report((1, "Проверяю подпись…"));
+            if (await SignedAsync() == true) { got = signed = true; break; }
             mismatch = true;
         }
         if (!got)
@@ -366,15 +496,16 @@ public static class Updater
 
         // 3а. Подпись автора: без нее архив не ставится, даже если сумма совпала
         progress.Report((1, "Проверяю подпись…"));
-        string sig;
-        try
+        if (!signed)
         {
-            sig = await GitHubMirrors.GetStringAsync(Http, hotfix != null ? HotfixChannel.SigUrls(hotfix) : ReleaseFileUrls(SigUrl(v, legacy)), ct,
-                t => { try { return Convert.FromBase64String(t.Trim()).Length > 0; } catch (FormatException) { return false; } });
+            var ok = await SignedAsync();
+            if (ok == null) { TryDelete(zipPath); throw new UpdateException("Не удалось получить подпись релиза: ни один адрес не ответил"); }
+            if (ok == false)
+            {
+                TryDelete(zipPath);
+                throw new UpdateException("Подпись архива не прошла проверку. Архив не установлен, программа не изменена", UpdateFailure.BadSignature);
+            }
         }
-        catch (Exception e) when (!ct.IsCancellationRequested) { throw new UpdateException("Не удалось получить подпись релиза: " + Short(e)); }
-        if (!VerifySignature(await File.ReadAllBytesAsync(zipPath, ct), sig, TrustedKey))
-            throw new UpdateException("Подпись архива не прошла проверку. Архив не установлен, программа не изменена", UpdateFailure.BadSignature);
 
         // 4. Распаковка рядом с программой (тот же диск: переименование мгновенное и не ломается посередине)
         try
@@ -412,12 +543,25 @@ public static class Updater
             progress.Report((1, "Устанавливаю…"));
             // Отметка до замены файлов: если новая версия не запустится (или процесс оборвется посередине), счет неподтвержденных
             // запусков уже идет и откат сработает. Любой сбой ниже отметку убирает: тогда ничего не менялось
-            SavePending(new Pending { From = UpdateChecker.CurrentVersion.ToString(3), To = ver, OldPath = oldPath });
             Directory.CreateDirectory(BackupDir);
+            var saved = SaveData();
+            SavePending(new Pending { From = UpdateChecker.CurrentVersion.ToString(3), To = ver, OldPath = oldPath, Target = target, NewFile = NewPath, DataSaved = saved });
             File.Copy(ExePath, PrevBackup, overwrite: true);
-            File.Move(ExePath, stash, overwrite: true);
-            try { File.Move(NewPath, target, overwrite: true); }
-            catch { File.Move(stash, ExePath); throw; }
+            if (target.Equals(ExePath, StringComparison.OrdinalIgnoreCase))
+            {
+                // Одной системной операцией (ReplaceFileW, умеет и запущенный exe): раньше между двумя переименованиями
+                // обрыв оставлял папку без CHIMERION.exe (аудит U-14)
+                try { File.Replace(NewPath, target, stash, ignoreMetadataErrors: true); }
+                catch { if (!File.Exists(ExePath) && File.Exists(stash)) File.Move(stash, ExePath); throw; }
+            }
+            else
+            {
+                // DNEX.exe → CHIMERION.exe: файла с новым именем еще нет, заменять нечего. Обрыв между строками доделает
+                // следующий запуск (RepairInterruptedSwap)
+                File.Move(ExePath, stash, overwrite: true);
+                try { File.Move(NewPath, target, overwrite: true); }
+                catch { File.Move(stash, ExePath); throw; }
+            }
             Hide(stash);
         }
         catch (UnauthorizedAccessException) { TryDelete(NewPath); DeletePending(); throw new UpdateException($"Нет прав на запись в папку программы ({Dir}). Скачайте версию вручную со страницы релиза"); }

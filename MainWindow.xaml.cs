@@ -74,6 +74,16 @@ public partial class MainWindow : Window
             }
         });
         ZapretTool.ListWarning = msg => Log("YouTube и Discord: " + msg);
+        // Версия сторонней программы, которой нет в проверенных (аудит T-13): ставится только с согласия человека
+        Tool.ConfirmUnverified = (t, r) => Dispatcher.InvokeAsync(() =>
+        {
+            var yes = DnexDialog.Ask($"Версия {r.Tag} еще не проверена",
+                $"«{t.Title}» вышел в новой версии {r.Tag} у автора на GitHub, но разработчик CHIMERION ее еще не проверил. " +
+                "Обычно это просто свежая версия. Если не спешите, нажмите «Не сейчас»: проверенная версия придет с обновлением списков.",
+                "Поставить", "Не сейчас");
+            Log(yes ? $"{t.Title}: поставлена непроверенная версия {r.Tag} по вашему согласию" : $"{t.Title}: непроверенная версия {r.Tag} не поставлена");
+            return yes;
+        }).Task;
         // Фоновое обновление списков (аудит T-10) приходит не из потока окна
         ZapretTool.ListNotice = msg => Dispatcher.BeginInvoke(() => { Log("YouTube и Discord: " + msg); UpdateToolsTray(); });
         SiteCheck.ZapretRunning = () => _tools.OfType<ZapretTool>().FirstOrDefault()?.IsRunning() == true;
@@ -202,8 +212,15 @@ public partial class MainWindow : Window
                 try { Storage.Save("settings.json", _settings); } catch (Exception) { }
                 ShowToast($"Обновление до {failed} не запустилось, возвращена версия {UpdateChecker.CurrentVersion}", "Warn");
             }
-            // Обновление считается удачным, если программа проработала 30 секунд (или закрылась штатно, см. OnClosed)
-            _ = Task.Delay(TimeSpan.FromSeconds(30)).ContinueWith(_ => Updater.ConfirmStarted(), TaskScheduler.Default);
+            // Новая версия после обновления подтверждается только после 5 минут без ошибок и зависаний окна (аудит U-15,
+            // UpdateHealth). Без неподтвержденного обновления, как раньше: уборка старых файлов через 30 секунд
+            if (Updater.AwaitingConfirmation)
+                _ = Task.Run(() => UpdateHealth.WatchAsync(async () =>
+                {
+                    await Dispatcher.InvokeAsync(() => { });
+                    return true;
+                }, Log));
+            else _ = Task.Delay(TimeSpan.FromSeconds(30)).ContinueWith(_ => Updater.ConfirmStarted(), TaskScheduler.Default);
             if (Updater.StartedAfterUpdate)
             {
                 Log($"Программа обновлена до версии {UpdateChecker.CurrentVersion}");
@@ -471,7 +488,8 @@ public partial class MainWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         base.OnClosed(e);
-        if (_initStarted && !_restarting) Updater.ConfirmStarted(); // дошли до штатного выхода: новая версия рабочая
+        // Штатный выход: без обновления — уборка как раньше; новая версия до конца проверки не подтверждается (аудит U-15)
+        if (_initStarted && !_restarting) { if (Updater.AwaitingConfirmation) UpdateHealth.OnExit(); else Updater.ConfirmStarted(); }
         // Сначала убираем значок: пользователь видит, что программа закрылась, пока выключаются инструменты
         _updateResultTimer.Stop();
         _hotkeys?.Dispose(); // сочетания возвращаются системе

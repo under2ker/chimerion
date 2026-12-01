@@ -148,12 +148,36 @@ public sealed class UpdateScenarioTests : IDisposable
     }
 
     [Fact]
-    public async Task Sha256_mismatch_is_not_installed()
+    public async Task Sha256_mismatch_without_author_signature_is_not_installed()
     {
-        Publish(sumsOverride: new string('A', 64) + "  " + Updater.ZipName(V) + "\n");
+        using var stranger = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        Publish(signer: stranger, sumsOverride: new string('A', 64) + "  " + Updater.ZipName(V) + "\n");
         var e = await Assert.ThrowsAsync<UpdateException>(Install);
         Assert.Contains("Контрольная сумма архива не совпала", e.Message);
         AssertUntouched();
+    }
+
+    [Fact]
+    public async Task Stale_sum_does_not_block_an_archive_signed_by_the_author()
+    {
+        // Аудит U-11: сумма — неподписанная подсказка, ее могло отдать устаревшее зеркало. Решает подпись
+        Publish(sumsOverride: new string('A', 64) + "  " + Updater.ZipName(V) + "\n");
+        await Install();
+        Assert.Equal(NewExe, File.ReadAllBytes(Exe));
+    }
+
+    [Fact]
+    public async Task Bad_signature_on_one_address_does_not_block_the_right_one_on_the_next()
+    {
+        // Аудит U-11: раньше бралась подпись с первого ответившего адреса, и обновление останавливалось
+        Publish();
+        using var stranger = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var zip = _gh.Files[Updater.ZipUrl(V)];
+        var good = _gh.Files[Updater.SigUrl(V)];
+        _gh.Files[Updater.SigUrl(V)] = System.Text.Encoding.ASCII.GetBytes(Convert.ToBase64String(stranger.SignData(zip, HashAlgorithmName.SHA256)));
+        _gh.Files[GitHubMirrors.ReleaseProxies[0] + Updater.SigUrl(V)] = good;
+        await Install();
+        Assert.Equal(NewExe, File.ReadAllBytes(Exe));
     }
 
     [Fact]
@@ -261,6 +285,8 @@ public sealed class UpdateScenarioTests : IDisposable
         UpdateChecker.Http = new HttpClient(new FakeGitHub { Offline = true });
         UpdateChecker.Web = new HttpClient(new FakeGitHub { Offline = true });
         UpdateChecker.Cdn = new HttpClient(cdnFake);
+        // У настоящего релиза есть подпись: ее находят через зеркала (аудит U-13, версия без подписи не предлагается)
+        _gh.Files[GitHubMirrors.ReleaseProxies[0] + Updater.SigUrl(next)] = "AQID"u8.ToArray();
         try
         {
             var r = await UpdateChecker.CheckDetailedAsync();
@@ -395,6 +421,161 @@ public sealed class UpdateScenarioTests : IDisposable
 
     private void PendingFor(string? oldPath) => File.WriteAllText(Storage.PathOf("update-pending.json"),
         System.Text.Json.JsonSerializer.Serialize(new Updater.Pending { From = "0.1.20", To = V.ToString(3), OldPath = oldPath }));
+
+    [Fact]
+    public void Interrupted_swap_is_finished_by_any_copy()
+    {
+        // Аудит U-14: свет выключили между шагами замены — CHIMERION.exe нет, рядом новая версия.
+        // Человек запускает копию из папки данных (backup\previous.exe): она доделывает замену и запускает программу
+        var target = Exe;
+        var fresh = Side(".new.exe");
+        File.Delete(target);
+        File.WriteAllBytes(fresh, NewExe);
+        File.WriteAllText(Storage.PathOf("update-pending.json"), System.Text.Json.JsonSerializer.Serialize(
+            new Updater.Pending { From = "0.1.20", To = V.ToString(3), OldPath = target, Target = target, NewFile = fresh }));
+        Directory.CreateDirectory(Path.GetDirectoryName(Backup)!);
+        File.WriteAllBytes(Backup, OldExe);
+        Updater.ExePathOverride = Backup;
+        Assert.True(Updater.OnStartup());
+        Assert.Equal(NewExe, File.ReadAllBytes(target));
+        Assert.False(File.Exists(fresh));
+        var started = Assert.Single(_launched);
+        Assert.Equal((target, Updater.AfterUpdateArg), (started.FileName, started.Arguments));
+        Assert.True(File.Exists(Storage.PathOf("update-pending.json"))); // проверка новой версии продолжается
+    }
+
+    [Fact]
+    public void Interrupted_swap_without_new_file_returns_the_old_one()
+    {
+        var target = Exe;
+        File.Move(target, Side(".bad.exe"));
+        File.WriteAllText(Storage.PathOf("update-pending.json"), System.Text.Json.JsonSerializer.Serialize(
+            new Updater.Pending { From = "0.1.20", To = V.ToString(3), OldPath = target, Target = target, NewFile = Side(".new.exe") }));
+        Directory.CreateDirectory(Path.GetDirectoryName(Backup)!);
+        File.WriteAllBytes(Backup, OldExe);
+        Updater.ExePathOverride = Backup;
+        Assert.True(Updater.OnStartup());
+        Assert.Equal(OldExe, File.ReadAllBytes(target));
+        Assert.Equal(target, Assert.Single(_launched).FileName);
+        Assert.False(File.Exists(Storage.PathOf("update-pending.json")));
+    }
+
+    [Fact]
+    public async Task Rollback_returns_settings_saved_before_the_update()
+    {
+        // Аудит U-15: новая версия могла переделать settings.json и servers.json, откат возвращает и их
+        var files = Updater.DataFiles.Select(Storage.PathOf).ToArray();
+        var keep = files.Select(f => File.Exists(f) ? File.ReadAllBytes(f) : null).ToArray();
+        try
+        {
+            foreach (var f in files) File.WriteAllText(f, "{\"было\":1}");
+            Publish();
+            await Install();
+            foreach (var f in files) File.WriteAllText(f, "{\"стало\":2}");
+            for (int i = 1; i <= 3; i++) Assert.False(Updater.OnStartup());
+            Assert.True(Updater.OnStartup());
+            foreach (var f in files) Assert.Equal("{\"было\":1}", File.ReadAllText(f));
+            Assert.False(Directory.Exists(Storage.PathOf(Path.Combine("backup", "before-update"))));
+        }
+        finally
+        {
+            for (int i = 0; i < files.Length; i++) { if (keep[i] == null) File.Delete(files[i]); else File.WriteAllBytes(files[i], keep[i]!); }
+        }
+    }
+
+    [Fact]
+    public async Task New_version_is_confirmed_only_after_quiet_watch()
+    {
+        // Аудит U-15: подтверждение только после проверки без ошибок и зависаний окна
+        var (watch, every, answer) = (UpdateHealth.Watch, UpdateHealth.Every, UpdateHealth.Answer);
+        UpdateHealth.Watch = TimeSpan.FromMilliseconds(120);
+        UpdateHealth.Every = TimeSpan.FromMilliseconds(20);
+        UpdateHealth.Answer = TimeSpan.FromMilliseconds(50);
+        var log = new List<string>();
+        try
+        {
+            PendingFor(Exe);
+            UpdateHealth.Reset();
+            Assert.True(Updater.AwaitingConfirmation);
+            Assert.True(await UpdateHealth.WatchAsync(() => Task.FromResult(true), log.Add));
+            Assert.False(Updater.AwaitingConfirmation);
+
+            // Ошибка за время проверки: не подтверждается
+            PendingFor(Exe);
+            UpdateHealth.Reset();
+            UpdateHealth.NoteError();
+            Assert.False(await UpdateHealth.WatchAsync(() => Task.FromResult(true), log.Add));
+            Assert.True(Updater.AwaitingConfirmation);
+
+            // Окно не ответило: не подтверждается
+            UpdateHealth.Reset();
+            Assert.False(await UpdateHealth.WatchAsync(() => new TaskCompletionSource<bool>().Task, log.Add));
+            Assert.True(Updater.AwaitingConfirmation);
+            Assert.Contains(log, l => l.Contains("окно не отвечало"));
+        }
+        finally
+        {
+            (UpdateHealth.Watch, UpdateHealth.Every, UpdateHealth.Answer) = (watch, every, answer);
+            UpdateHealth.Reset();
+        }
+    }
+
+    [Fact]
+    public void Quick_clean_exit_does_not_count_as_failed_start()
+    {
+        PendingFor(Exe);
+        UpdateHealth.Reset();
+        Assert.False(Updater.OnStartup()); // запуск засчитан: Starts = 1
+        UpdateHealth.OnExit();             // вышли через минуту без ошибок: запуск не засчитывается
+        var p = System.Text.Json.JsonSerializer.Deserialize<Updater.Pending>(File.ReadAllText(Storage.PathOf("update-pending.json")))!;
+        Assert.Equal(0, p.Starts);
+
+        Assert.False(Updater.OnStartup());
+        UpdateHealth.NoteError();
+        UpdateHealth.OnExit();             // с ошибкой засчитывается
+        p = System.Text.Json.JsonSerializer.Deserialize<Updater.Pending>(File.ReadAllText(Storage.PathOf("update-pending.json")))!;
+        Assert.Equal(1, p.Starts);
+        UpdateHealth.Reset();
+    }
+
+    [Fact]
+    public async Task Unsigned_github_tag_does_not_hide_a_signed_hotfix()
+    {
+        // Аудит U-13: тег 9.9.9 без подписи на GitHub; в быстром канале подписанное исправление новее программы
+        var cur = UpdateChecker.CurrentVersion;
+        var fake = new Version(9, 9, 9);
+        var hot = new Version(cur.Major, cur.Minor, cur.Build + 1);
+        var gh = new UpdateCheck(UpdateStatus.Available, new UpdateInfo(fake, "", ""), fake);
+        var manifest = new HotfixChannel.Manifest { Version = hot.ToString(3), Zip = "x.zip", Sha256 = new string('A', 64) };
+        var signed = UpdateChecker.ReleaseSigned;
+        try
+        {
+            UpdateChecker.ReleaseSigned = (_, _) => Task.FromResult<bool?>(false);
+            var r = UpdateChecker.Combine(await UpdateChecker.DemoteUnsignedAsync(gh, manifest, default), manifest, cur);
+            Assert.Equal(hot, r.Info!.Version);
+            Assert.NotNull(r.Info.Hotfix);
+
+            // Связи нет — не прячем: как раньше
+            UpdateChecker.ReleaseSigned = (_, _) => Task.FromResult<bool?>(null);
+            Assert.Equal(fake, (await UpdateChecker.DemoteUnsignedAsync(gh, manifest, default)).Latest);
+
+            // Установка уже отклонила подпись этой версии: без сети тоже не предлагается
+            UpdateChecker.MarkUnverified(fake);
+            Assert.Equal(cur, (await UpdateChecker.DemoteUnsignedAsync(gh, null, default)).Latest);
+        }
+        finally { UpdateChecker.ReleaseSigned = signed; UpdateChecker.ClearUnverified(); }
+    }
+
+    [Fact]
+    public async Task Release_signature_presence_is_detected()
+    {
+        Publish();
+        Assert.True(await Updater.ReleaseSignedAsync(V, default));
+        _gh.Files.Remove(Updater.SigUrl(V));
+        Assert.False(await Updater.ReleaseSignedAsync(V, default)); // ответили 404
+        _gh.Offline = true;
+        Assert.Null(await Updater.ReleaseSignedAsync(V, default));
+    }
 
     [Fact]
     public void Three_failed_starts_roll_back_to_previous_version()

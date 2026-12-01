@@ -80,9 +80,41 @@ public static class UpdateChecker
         var hotTask = HotfixChannel.CheckDetailedAsync(ct);
         var gh = await CheckGitHubAsync(ct);
         var (hot, hotProblem) = await hotTask;
+        gh = await DemoteUnsignedAsync(gh, hot, ct);
         var result = Combine(gh, hot, CurrentVersion, hotProblem);
         SupportTrace.Write($"Обновление: итог={result.Status}; сбой={result.Failure}; GitHub={gh.Status}; быстрый канал ответил={hot != null}; проблема канала={hotProblem}");
         return result;
+    }
+
+    /// <summary>Версии с GitHub, установка которых упала на подписи или сумме: в этом сеансе они не перекрывают быстрый канал.</summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Version, bool> Unverified = new();
+
+    public static void MarkUnverified(Version v) => Unverified[v] = true;
+    internal static void ClearUnverified() => Unverified.Clear();
+
+    /// <summary>Есть ли у релиза GitHub подпись: true есть, false точно нет, null не узнать (нет связи). Подменяется в тестах.</summary>
+    internal static Func<Version, CancellationToken, Task<bool?>> ReleaseSigned = Updater.ReleaseSignedAsync;
+
+    /// <summary>
+    /// Аудит U-13: номер версии с GitHub, из ленты или jsDelivr не подписан. Ошибочный или чужой тег (например «9.9.9»
+    /// без подписи) показывал «Доступна 9.9.9», которую нельзя поставить, и закрывал срочные исправления быстрого канала.
+    /// Теперь версия с GitHub, которая выигрывает у быстрого канала, должна иметь подпись релиза; если подписи точно нет
+    /// или установка уже отклонила подпись, итог GitHub считается «последняя — текущая», и Combine берет подписанное
+    /// исправление из R2, если оно новее программы. Нет связи — как раньше, настоящие обновления не прячем.
+    /// </summary>
+    internal static async Task<UpdateCheck> DemoteUnsignedAsync(UpdateCheck gh, HotfixChannel.Manifest? hot, CancellationToken ct)
+    {
+        if (gh.Latest is not { } gv || gv <= CurrentVersion) return gh;
+        if (hot?.ParsedVersion is { } hv && hv > gv) return gh; // быстрый канал и так новее
+        bool unsigned = Unverified.ContainsKey(gv);
+        if (!unsigned)
+        {
+            try { unsigned = await ReleaseSigned(gv, ct) == false; }
+            catch (Exception) when (!ct.IsCancellationRequested) { }
+        }
+        if (!unsigned) return gh;
+        SupportTrace.Write($"Обновление: у версии {gv} на GitHub нет подписи, она не предлагается");
+        return new UpdateCheck(UpdateStatus.UpToDate, null, CurrentVersion);
     }
 
     /// <summary>
