@@ -446,10 +446,9 @@ public class ServerChecker
             using var resp = await SupportTrace.GetAsync(http, $"https://{t.Host}{t.Path}", HttpCompletionOption.ResponseHeadersRead, ct,
                 "HTTPS через проверяемый сервер", SupportTrace.Level.OnProblem).ConfigureAwait(false);
             // Читаем не больше 64 КБ: для поиска маркера блокировки этого достаточно, а чужой прокси не забьет память.
-            var buf = new byte[64 * 1024];
-            int len = 0, n;
+            byte[] buf; int len;
             await using (var st = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
-                while (len < buf.Length && (n = await st.ReadAsync(buf.AsMemory(len), ct).ConfigureAwait(false)) > 0) len += n;
+                (buf, len) = await ReadBodyAsync(st, 64 * 1024, _timeout + _timeout, ct).ConfigureAwait(false);
             var body = System.Text.Encoding.UTF8.GetString(buf, 0, len);
             int code = (int)resp.StatusCode;
             var location = resp.Headers.Location?.ToString();
@@ -477,5 +476,27 @@ public class ServerChecker
             operation.Fail(e);
             return (Probe.Error, e.GetBaseException().Message);
         }
+    }
+
+    /// <summary>
+    /// Читает тело ответа: не больше <paramref name="max"/> байт и не дольше <paramref name="timeout"/>.
+    /// Таймаут HttpClient кончается на заголовках, и сервер, который начал ответ и замолчал, держал проверку
+    /// до обрыва соединения (в журнале 01.12 — 300 с). Теперь такая проверка кончается ошибкой за timeout.
+    /// </summary>
+    internal static async Task<(byte[] Buffer, int Length)> ReadBodyAsync(System.IO.Stream st, int max, TimeSpan timeout, CancellationToken ct)
+    {
+        var buf = new byte[max];
+        int len = 0, n;
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(timeout);
+        try
+        {
+            while (len < max && (n = await st.ReadAsync(buf.AsMemory(len), cts.Token).ConfigureAwait(false)) > 0) len += n;
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new TimeoutException($"Сервер не дослал ответ за {timeout.TotalSeconds:0} с");
+        }
+        return (buf, len);
     }
 }

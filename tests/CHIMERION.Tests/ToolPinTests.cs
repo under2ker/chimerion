@@ -63,12 +63,29 @@ public class ToolPinTests
         Assert.Equal(("Flowseal/tg-ws-proxy", "v1.12.0"), (d.Tools[0].Repo, d.Tools[0].Version));
     }
 
-    [Fact]
-    public void Pins_file_is_well_formed()
+    private static string CatalogDir()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir != null && !File.Exists(Path.Combine(dir.FullName, "CHIMERION.csproj"))) dir = dir.Parent;
-        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(dir!.FullName, "catalog", "tool-pins.json")));
+        return Path.Combine(dir!.FullName, "catalog");
+    }
+
+    [Fact]
+    public void Shipped_catalog_is_signed_and_carries_the_pins()
+    {
+        var dir = CatalogDir();
+        var d = BypassCatalog.Parse(File.ReadAllText(Path.Combine(dir, "bypass.json")), File.ReadAllText(Path.Combine(dir, "bypass.json.sig")));
+        Assert.NotNull(d);   // подпись настоящим ключом программы
+        using var pins = JsonDocument.Parse(File.ReadAllText(Path.Combine(dir, "tool-pins.json")));
+        var want = pins.RootElement.GetProperty("tools").EnumerateArray()
+            .Select(t => (t.GetProperty("repo").GetString(), t.GetProperty("version").GetString(), t.GetProperty("asset").GetString(), t.GetProperty("sha256").GetString())).ToList();
+        Assert.Equal(want, d!.Tools.Select(t => ((string?)t.Repo, (string?)t.Version, (string?)t.Asset, (string?)t.Sha256)).ToList());
+    }
+
+    [Fact]
+    public void Pins_file_is_well_formed()
+    {
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(CatalogDir(), "tool-pins.json")));
         foreach (var t in doc.RootElement.GetProperty("tools").EnumerateArray())
         {
             Assert.Matches("^[0-9a-f]{64}$", t.GetProperty("sha256").GetString()!);
