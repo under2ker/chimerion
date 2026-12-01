@@ -33,7 +33,9 @@ public static class ZapretTask
     public static bool IsHelperCopy => Environment.ProcessPath is { } p &&
         string.Equals(Path.GetDirectoryName(p), HelperDir.TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase);
 
-    private static (DateTime At, bool Value)? _ready;
+    // Запись класса, а не кортеж: Ready теперь спрашивают из фона (аудит T-09), а Nullable-структура пишется не атомарно
+    private sealed record Cached(DateTime At, bool Value);
+    private static volatile Cached? _ready;
 
     /// <summary>
     /// Оба задания есть, запускают защищенную копию, и копия winws совпадает с установленной (иначе после обновления zapret
@@ -44,9 +46,19 @@ public static class ZapretTask
         if (_ready is { } r && DateTime.Now - r.At < TimeSpan.FromMinutes(1)) return r.Value;
         bool value = File.Exists(HelperExe) && SameFile(Path.Combine(HelperBin, "winws.exe"), Path.Combine(ZapretTool.BinDir, "winws.exe"))
                      && TaskRuns(StartName, HelperExe, "start") && TaskRuns(StopName, HelperExe, "stop");
-        _ready = (DateTime.Now, value);
+        _ready = new Cached(DateTime.Now, value);
         return value;
     }
+
+    /// <summary>
+    /// Ready вне потока окна (аудит T-09): при устаревшем ответе он дважды ждет schtasks (до 10 с каждый) и хеширует два exe.
+    /// Свежий запомненный ответ возвращается сразу.
+    /// </summary>
+    public static Task<bool> ReadyAsync() =>
+        _ready is { } r && DateTime.Now - r.At < TimeSpan.FromMinutes(1) ? Task.FromResult(r.Value) : Task.Run(Ready);
+
+    /// <summary>Запуск задания вне потока окна: schtasks отвечает не мгновенно.</summary>
+    public static Task<bool> RunAsync(string name) => Task.Run(() => Run(name));
 
     private static bool SameFile(string a, string b)
     {
@@ -128,6 +140,46 @@ public static class ZapretTask
                    $"& {Q(schtasks)} /Create /TN {Q(StartName)} /XML {Q(start)} /F | Out-Null; " +
                    $"& {Q(schtasks)} /Create /TN {Q(StopName)} /XML {Q(stop)} /F | Out-Null; " +
                    $"Remove-Item -LiteralPath {Q(start)}, {Q(stop)} -Force -ErrorAction SilentlyContinue";
+    }
+
+    /// <summary>
+    /// Что осталось в системе от zapret (аудит T-08): задания с наивысшими правами и копия программы в Program Files.
+    /// Переносная программа без установщика сама их не убирает, после удаления exe они так и остались бы.
+    /// </summary>
+    public static bool HasLeftovers() =>
+        Directory.Exists(HelperDir) || Schtasks($"/Query /TN \"{StartName}\"").Code == 0 || Schtasks($"/Query /TN \"{StopName}\"").Code == 0;
+
+    /// <summary>Есть скачанный zapret со списками (ProgramData\DNEX\zapret). Его удаление — по желанию человека.</summary>
+    public static bool HasData() => Directory.Exists(ZapretTool.Dir);
+
+    /// <summary>
+    /// Убрать оба задания и HelperDir одним запросом прав, по желанию и папку zapret с данными. Обход должен быть выключен:
+    /// winws из HelperBin держит свои файлы. Отказ в правах пробрасывается как <see cref="UacDeclinedException"/>.
+    /// </summary>
+    public static async Task RemoveAsync(bool withData)
+    {
+        try { await DnsSwitcher.RunPsAsync(RemoveScript(withData), elevated: true); }
+        finally { _ready = null; }
+    }
+
+    internal static string RemoveScript(bool withData)
+    {
+        var schtasks = Path.Combine(Environment.SystemDirectory, "schtasks.exe");
+        static string Q(string v) => DnsSwitcher.PsQuote(v);
+        // Пустую родительскую папку тоже убираем, чужое содержимое не трогаем
+        static string RemoveIfEmpty(string dir) =>
+            $"$p = {Q(dir)}; if ((Test-Path -LiteralPath $p) -and -not (Get-ChildItem -LiteralPath $p -Force)) {{ Remove-Item -LiteralPath $p -Force }}; ";
+        var sb = new StringBuilder();
+        sb.Append($"& {Q(schtasks)} /Delete /TN {Q(StartName)} /F 2>$null | Out-Null; ");
+        sb.Append($"& {Q(schtasks)} /Delete /TN {Q(StopName)} /F 2>$null | Out-Null; ");
+        sb.Append($"Remove-Item -LiteralPath {Q(HelperDir)} -Recurse -Force -ErrorAction SilentlyContinue; ");
+        sb.Append(RemoveIfEmpty(Path.GetDirectoryName(HelperDir)!));
+        if (withData)
+        {
+            sb.Append($"Remove-Item -LiteralPath {Q(ZapretTool.Dir)} -Recurse -Force -ErrorAction SilentlyContinue; ");
+            sb.Append(RemoveIfEmpty(Path.GetDirectoryName(ZapretTool.Dir)!));
+        }
+        return sb.ToString();
     }
 
     /// <summary>Запуск задания: права не спрашиваются, задание уже с ними. False — задание не запустилось.</summary>

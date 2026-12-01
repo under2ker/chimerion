@@ -155,6 +155,19 @@ internal sealed class ToolsWindow
 
     /// <summary>Служба zapret из service.bat: проверяется вне долгих действий, чтобы не звать sc.exe на каждое обновление хода работы.</summary>
     private bool _zapretService;
+    private bool _serviceChecking;
+
+    private async Task RefreshServiceAsync()
+    {
+        if (_serviceChecking) return;
+        _serviceChecking = true;
+        try
+        {
+            var v = await ZapretTool.ForeignServiceInstalledAsync();
+            if (v != _zapretService && !_busy) { _zapretService = v; Render(); }
+        }
+        finally { _serviceChecking = false; }
+    }
 
     private void SetStatus(Tool t, string text, bool error)
     {
@@ -311,7 +324,9 @@ internal sealed class ToolsWindow
     /// <summary>Обновляет обе карточки, настройки и итоги подбора по текущему состоянию.</summary>
     private void Render()
     {
-        if (!_busy) _zapretService = ZapretTool.ForeignServiceInstalled();
+        // Раньше здесь ждали sc.exe (до 5 с) при каждой перерисовке (аудит T-09). Теперь берется последний ответ,
+        // а свежий спрашивается в фоне; изменился — окно перерисуется само
+        if (!_busy) { _zapretService = ZapretTool.ForeignServiceKnown ?? _zapretService; _ = RefreshServiceAsync(); }
         foreach (var c in _cards) RenderCard(c);
         RenderSettings();
         RenderPick();

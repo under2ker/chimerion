@@ -211,6 +211,37 @@ internal static class DnexDialog
     }
 
     /// <summary>
+    /// Вопрос с необязательной галочкой (option == null — без нее). Возвращает подтверждение и состояние галочки.
+    /// danger: кнопка красная и Enter ее не нажимает.
+    /// </summary>
+    public static (bool Yes, bool Option) AskWithOption(string title, string text, string? option, string yes, string no = "Отмена",
+        bool danger = false, string windowTitle = "Вопрос",
+        [System.Runtime.CompilerServices.CallerMemberName] string member = "",
+        [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)
+    {
+        using var operation = Services.SupportTrace.Begin($"Вопрос {member}:{line}");
+        bool result = false;
+        var w = CreateWindow(windowTitle, Ui.Narrow);
+        var root = Body(title, text, DialogKind.Warn);
+        CheckBox? check = null;
+        if (option != null)
+        {
+            check = new CheckBox { Content = new TextBlock { Text = option, TextWrapping = TextWrapping.Wrap }, Margin = new Thickness(50, 10, 0, 4) };
+            root.Children.Add(check);
+        }
+        var yesBtn = Ui.Action(yes, danger ? "Danger" : "Primary", () => { result = true; w.Close(); });
+        yesBtn.IsDefault = !danger;
+        var noBtn = Ui.Action(no, "Ghost", () => w.Close());
+        noBtn.IsCancel = true;
+        root.Children.Add(Ui.Footer(null, yesBtn, noBtn));
+        w.Content = root;
+        w.ShowDialog();
+        var opt = result && check?.IsChecked == true;
+        operation.Detail($"Подтверждено={result}; галочка={opt}");
+        return (result, opt);
+    }
+
+    /// <summary>
     /// Рискованный шаг, который программа не рекомендует: кнопка действия красная и неактивна, пока человек не отметит
     /// галочку confirm. По умолчанию (Enter, Esc, закрытие окна) выбирается отказ.
     /// </summary>

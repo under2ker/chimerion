@@ -74,6 +74,8 @@ public partial class MainWindow : Window
             }
         });
         ZapretTool.ListWarning = msg => Log("YouTube и Discord: " + msg);
+        // Фоновое обновление списков (аудит T-10) приходит не из потока окна
+        ZapretTool.ListNotice = msg => Dispatcher.BeginInvoke(() => { Log("YouTube и Discord: " + msg); UpdateToolsTray(); });
         SiteCheck.ZapretRunning = () => _tools.OfType<ZapretTool>().FirstOrDefault()?.IsRunning() == true;
         Loc.SetLanguage(_settings.Language);
         Loc.Changed += OnLanguageChanged;
@@ -426,6 +428,7 @@ public partial class MainWindow : Window
         if (w.RollbackRequested) { RollbackAndRestart(); return; }
         if (w.TransferRequested == "export") { ExportSettings(); return; }
         if (w.TransferRequested == "import") { ImportSettings(); return; }
+        if (w.TransferRequested == "cleanup") { _ = RemoveSystemLeftoversAsync(); return; }
         if (w.SplitChanged)
         {
             if (!w.Saved) _settings = LoadSettings(); // «Два DNS» сохраняются сразу, даже если настройки закрыли кнопкой «Отмена»

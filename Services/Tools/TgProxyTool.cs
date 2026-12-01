@@ -38,9 +38,23 @@ public sealed class TgProxyTool : Tool
     /// <summary>Копия из папки CHIMERION. Путь чужой копии (поставленной пользователем самим) не совпадает.</summary>
     private static bool IsOurs(Process p)
     {
-        try { return string.Equals(p.MainModule?.FileName, ExePath, StringComparison.OrdinalIgnoreCase); }
-        catch (Exception) { return false; } // процесс с правами выше наших: путь не прочитать, считаем чужим
+        // MainModule дорогой, а спрашивают из трея и режимов на каждое обновление (аудит T-09): ответ помнится для
+        // процесса (номер и время запуска: номер Windows может выдать новому процессу)
+        long started;
+        try { started = p.StartTime.Ticks; } catch (Exception) { started = 0; }
+        if (started != 0 && OursCache.TryGetValue(p.Id, out var c) && c.Started == started) return c.Ours;
+        bool ours;
+        try { ours = string.Equals(p.MainModule?.FileName, ExePath, StringComparison.OrdinalIgnoreCase); }
+        catch (Exception) { ours = false; } // процесс с правами выше наших: путь не прочитать, считаем чужим
+        if (started != 0)
+        {
+            if (OursCache.Count > 32) OursCache.Clear();
+            OursCache[p.Id] = (started, ours);
+        }
+        return ours;
     }
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<int, (long Started, bool Ours)> OursCache = new();
 
     protected override bool RunningOurs()
     {

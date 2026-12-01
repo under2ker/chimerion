@@ -52,9 +52,14 @@ public sealed class ZapretTool : Tool
     /// Что мешает обходу: служба zapret из service.bat (запускает свою копию, обычно при старте Windows, и CHIMERION
     /// ею не управляет) или несколько копий winws сразу. Null — помех нет.
     /// </summary>
-    public static string? Conflict()
+    public static string? Conflict() => ConflictText(ForeignServiceInstalled());
+
+    /// <summary>Conflict без ожидания sc.exe в потоке окна (аудит T-09): служба спрашивается в фоне, ответ помнится 30 с.</summary>
+    public static async Task<string?> ConflictAsync() => ConflictText(await ForeignServiceInstalledAsync());
+
+    private static string? ConflictText(bool service)
     {
-        if (ForeignServiceInstalled())
+        if (service)
             return "Установлена служба zapret из service.bat: она запускает свою копию обхода, и две копии мешают друг другу. Удалите ее: service.bat → Remove Services";
         if (WinwsCount() > 1)
             return "Запущено несколько копий zapret (winws.exe), они мешают друг другу. Выключите обход и включите снова";
@@ -301,7 +306,21 @@ public sealed class ZapretTool : Tool
             }
             catch (Exception) { return 0; }
         }
-        return (DistinctSites(), State.IpSet ? Lines(Path.Combine(Lists, "ipset-all.txt")) : 0);
+        return (DistinctSites(), State.IpSet ? CachedLines(Path.Combine(Lists, "ipset-all.txt"), Lines) : 0);
+    }
+
+    private static (string Key, int Count)? _netsCache;
+
+    /// <summary>Число строк ipset-all.txt пересчитывается только при изменении файла (аудит T-09): шапка спрашивает часто.</summary>
+    private static int CachedLines(string path, Func<string, int> count)
+    {
+        string key;
+        try { key = File.Exists(path) ? $"{path}|{new FileInfo(path).Length}:{File.GetLastWriteTimeUtc(path).Ticks}" : "-"; }
+        catch (Exception) { return 0; }
+        if (_netsCache is { } c && c.Key == key) return c.Count;
+        var n = count(path);
+        _netsCache = (key, n);
+        return n;
     }
 
     private static (string Key, int Count)? _sitesCache;
@@ -363,6 +382,63 @@ public sealed class ZapretTool : Tool
 
     /// <summary>Сообщение в журнал программы о списке, который не удалось записать. Подписывается главное окно.</summary>
     internal static Action<string>? ListWarning;
+
+    /// <summary>Списки обновились в фоне и обход перезапущен (или новые списки применятся при следующем включении).</summary>
+    internal static Action<string>? ListNotice;
+
+    private int _refreshing;
+
+    /// <summary>
+    /// Докачать устаревшие списки в фоне (аудит T-10). Если хоть один изменился и обход работает, он перезапускается
+    /// тихо: с правами напрямую, без них заданием Планировщика. Запроса прав в фоне нет никогда: без заданий новые
+    /// списки применятся при следующем включении. Во время подбора стратегии не перезапускаем.
+    /// </summary>
+    private void RefreshListsLater(List<RemoteList> stale)
+    {
+        if (stale.Count == 0 || Interlocked.Exchange(ref _refreshing, 1) == 1) return;
+        // Без переноса контекста: иначе фоновая задача унаследует отметку «очередь уже занята» (AsyncGate) от текущего
+        // запуска и потом перезапустила бы обход мимо очереди
+        using (ExecutionContext.SuppressFlow())
+            _ = Task.Run(async () =>
+            {
+                try { await RefreshListsCoreAsync(stale); }
+                catch (Exception e) { ReportListFailure("Фоновое обновление списков не удалось: " + e.Message); }
+                finally { Volatile.Write(ref _refreshing, 0); }
+            });
+    }
+
+    /// <summary>Подменяется в тестах: скачивание одного списка.</summary>
+    internal static Func<RemoteList, Task> EnsureList = l => RemoteLists.EnsureAsync(l);
+
+    internal async Task<bool> RefreshListsCoreAsync(List<RemoteList> stale)
+    {
+        bool changed = false;
+        foreach (var l in stale)
+        {
+            var before = RemoteLists.Stamp(l);
+            await EnsureList(l);
+            if (RemoteLists.Stamp(l) != before) changed = true;
+        }
+        if (!changed) return false;
+        return await _winws.RunAsync(async () =>
+        {
+            if (!IsRunning() || !State.Enabled || Picking) return false;
+            if (!DnsSwitcher.IsAdmin() && !await ZapretTask.ReadyAsync())
+            {
+                Notice("Списки сайтов обновлены, применятся при следующем включении обхода");
+                return false;
+            }
+            await StopCoreAsync();
+            var ok = await RestartSilentlyCoreAsync();
+            Notice(ok ? "Списки сайтов обновлены, обход перезапущен" : "Списки сайтов обновлены, но обход не перезапустился. Включите его снова");
+            return ok;
+        });
+    }
+
+    private static void Notice(string message)
+    {
+        try { ListNotice?.Invoke(message); } catch (Exception) { }
+    }
     private static readonly HashSet<string> ReportedFailures = new();
 
     /// <summary>Одно и то же сообщение — один раз за сеанс: обход запускается часто.</summary>
@@ -385,28 +461,41 @@ public sealed class ZapretTool : Tool
     /// <summary>Служба zapret, поставленная через service.bat: тогда обходом уже управляет она, две копии мешают друг другу.</summary>
     internal static bool ForeignServiceInstalled()
     {
+        bool value;
         try
         {
             using var p = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "sc.exe"), "query zapret")
             { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true })!;
             p.StandardOutput.ReadToEnd();
             p.WaitForExit(5000);
-            return p.ExitCode == 0;
+            value = p.ExitCode == 0;
         }
-        catch (Exception) { return false; }
+        catch (Exception) { value = false; }
+        _service = new ServiceAnswer(DateTime.Now, value);
+        return value;
     }
+
+    private sealed record ServiceAnswer(DateTime At, bool Value);
+    private static volatile ServiceAnswer? _service;
+    internal static readonly TimeSpan ServiceAnswerTime = TimeSpan.FromSeconds(30);
+
+    /// <summary>Последний известный ответ про чужую службу (без нового запроса). Null — еще не спрашивали.</summary>
+    internal static bool? ForeignServiceKnown => _service?.Value;
+
+    /// <summary>Есть ли чужая служба, вне потока окна (аудит T-09). Ответ не старше 30 с берется из памяти.</summary>
+    internal static Task<bool> ForeignServiceInstalledAsync() =>
+        _service is { } s && DateTime.Now - s.At < ServiceAnswerTime ? Task.FromResult(s.Value) : Task.Run(ForeignServiceInstalled);
 
     public override Task StartAsync() => _winws.RunAsync(StartCoreAsync);
 
     private async Task StartCoreAsync()
     {
-        EnsureNoForeignService();
+        await Task.Run(EnsureNoForeignService); // sc.exe отвечает до 5 с: не в потоке окна (аудит T-09)
         if (IsRunning())
         {
             if (State.Enabled) return; // уже работает наша копия (например, после перезапуска CHIMERION)
             throw new ToolException("winws.exe уже запущен другой программой или вручную. Закройте его, чтобы CHIMERION управляла обходом сама");
         }
-        EnsureNoForeignService();
         var strategy = SavedStrategy();
         if (!DnsSwitcher.IsAdmin())
         {
@@ -426,13 +515,13 @@ public sealed class ZapretTool : Tool
 
     private async Task<bool> RestartSilentlyCoreAsync()
     {
-        if (IsRunning() || ForeignServiceInstalled()) return IsRunning();
+        if (IsRunning() || await Task.Run(ForeignServiceInstalled)) return IsRunning();
         var strategy = SavedStrategy();
         if (DnsSwitcher.IsAdmin()) { await LaunchAsync(strategy, State.Games); return IsRunning(); }
-        if (!ZapretTask.Ready()) return false;
+        if (!await ZapretTask.ReadyAsync()) return false;
         await PrepareAsync(strategy, State.Games);
         SaveState();
-        if (!ZapretTask.Run(ZapretTask.StartName)) return false;
+        if (!await ZapretTask.RunAsync(ZapretTask.StartName)) return false;
         for (int i = 0; i < 40 && !IsRunning(); i++) await Task.Delay(250);
         return IsRunning();
     }
@@ -449,11 +538,11 @@ public sealed class ZapretTool : Tool
     {
         try
         {
-            if (!ZapretTask.Ready() && !await ZapretTask.CreateAsync()) return false;
+            if (!await ZapretTask.ReadyAsync() && !await ZapretTask.CreateAsync()) return false;
         }
         catch (UacDeclinedException) { throw new ToolException("Права администратора не выданы: без них zapret не работает"); }
         SaveState(); // задание берет стратегию и игровой фильтр из tools.json
-        if (!ZapretTask.Run(ZapretTask.StartName)) return false;
+        if (!await ZapretTask.RunAsync(ZapretTask.StartName)) return false;
         for (int i = 0; i < 40 && !IsRunning(); i++) await Task.Delay(250);
         return IsRunning();
     }
@@ -528,9 +617,13 @@ public sealed class ZapretTool : Tool
     {
         if (!IsInstalled) throw new ToolException("zapret не установлен");
         if (!IsStrategyName(strategy)) throw new ToolException($"Некорректное имя стратегии: {strategy}");
-        // Большие списки обновляются перед запуском (без сети остаются прежние копии)
-        foreach (var l in State.BigLists.Append(State.IpSet ? State.IpSetSource : null).OfType<string>().Select(RemoteLists.Get).OfType<RemoteList>())
+        // Аудит T-10: раньше все большие списки обновлялись до запуска, и при медленном GitHub включение висело минуту
+        // и больше без отмены. Теперь сразу качаются только списки, которых еще нет совсем (без них обход по ним не
+        // работает). Устаревшие обход берет прежними, а свежие докачиваются в фоне после запуска
+        var big = State.BigLists.Append(State.IpSet ? State.IpSetSource : null).OfType<string>().Select(RemoteLists.Get).OfType<RemoteList>().ToList();
+        foreach (var l in big.Where(l => RemoteLists.CachedPath(l) == null))
             await RemoteLists.EnsureAsync(l);
+        RefreshListsLater(big.Where(RemoteLists.IsStale).ToList());
         ApplyIpSet();
         // Наборы могли обновиться с прошлого запуска: список пересобирается из последних принятых
         // Список пишется всегда: в нем адреса обновлений CHIMERION, даже если своих сайтов нет
@@ -728,7 +821,7 @@ public sealed class ZapretTool : Tool
     {
         if (!IsRunning()) return;
         // Без прав: остановка заданием Планировщика, без вопроса Windows (см. ZapretTask)
-        if (!DnsSwitcher.IsAdmin() && ZapretTask.Ready() && ZapretTask.Run(ZapretTask.StopName))
+        if (!DnsSwitcher.IsAdmin() && await ZapretTask.ReadyAsync() && await ZapretTask.RunAsync(ZapretTask.StopName))
         {
             for (int i = 0; i < 32 && IsRunning(); i++) await Task.Delay(250);
             if (!IsRunning()) return;

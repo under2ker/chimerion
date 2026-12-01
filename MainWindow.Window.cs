@@ -484,7 +484,7 @@ public partial class MainWindow
         var on = z.IsInstalled && z.IsRunning();
         StatBypassBlock.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         if (!on) return false;
-        var (sites, nets) = z.Coverage(BypassCatalog.LoadCached());
+        var (sites, nets) = z.Coverage(null); // каталог в подсчете не нужен: раньше его читали и сверяли подпись на каждое обновление шапки (аудит T-09)
         var n = new System.Globalization.CultureInfo("ru-RU").NumberFormat;
         StatBypass.Text = nets > 0 ? $"{sites.ToString("N0", n)} сайтов · {nets.ToString("N0", n)} сетей" : $"{sites.ToString("N0", n)} сайтов";
         StatBypassBlock.ToolTip = nets > 0

@@ -29,6 +29,7 @@ public partial class SettingsWindow : Window
 
     private void Export_Click(object sender, RoutedEventArgs e) { TransferRequested = "export"; Close(); }
     private void Import_Click(object sender, RoutedEventArgs e) { TransferRequested = "import"; Close(); }
+    private void Cleanup_Click(object sender, RoutedEventArgs e) { TransferRequested = "cleanup"; Close(); }
     /// <summary>Настройки «Два DNS» сохранены: главное окно применит их к текущему подключению.</summary>
     public bool SplitChanged { get; private set; }
 

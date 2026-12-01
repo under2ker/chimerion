@@ -47,10 +47,10 @@ public partial class MainWindow
         // Перезапуск только если обход пропал на двух проверках подряд и человек сейчас ничего с ним не делает:
         // иначе можно было перезапустить обход, который как раз выключают
         _zapretMissing = z.IsRunning() ? 0 : _zapretMissing + 1;
-        if (_zapretMissing >= 2 && !_dashboardToolBusy && !_modeBusy && !ToolsWindow.Busy && ZapretTool.Conflict() == null)
+        if (_zapretMissing >= 2 && !_dashboardToolBusy && !_modeBusy && !ToolsWindow.Busy && await ZapretTool.ConflictAsync() == null)
         {
             _zapretRestarts.RemoveAll(t => DateTime.Now - t > TimeSpan.FromHours(1));
-            bool silent = DnsSwitcher.IsAdmin() || ZapretTask.Ready();
+            bool silent = DnsSwitcher.IsAdmin() || await ZapretTask.ReadyAsync(); // schtasks в фоне (аудит T-09)
             if (silent && _zapretRestarts.Count < 3)
             {
                 _zapretRestarts.Add(DateTime.Now);
@@ -63,7 +63,7 @@ public partial class MainWindow
                 catch (Exception e) when (e is ToolException or System.IO.IOException or InvalidOperationException) { Log("YouTube и Discord: перезапуск не удался. " + e.Message); }
             }
         }
-        var problem = !z.IsRunning() ? "YouTube и Discord: обход zapret остановился. Включите его в трее или в «Telegram и YouTube»" : ZapretTool.Conflict();
+        var problem = !z.IsRunning() ? "YouTube и Discord: обход zapret остановился. Включите его в трее или в «Telegram и YouTube»" : await ZapretTool.ConflictAsync();
         if (problem == _zapretWarned) return;
         _zapretWarned = problem;
         UpdateToolsTray();

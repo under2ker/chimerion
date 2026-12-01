@@ -134,7 +134,22 @@ public static class Support
         try { return Storage.LoadOrCreate(StoreFile, () => new Store()); } catch (Exception) { return new Store(); }
     }
 
-    public static void Save(Store s) { try { Storage.Save(StoreFile, s); } catch (Exception) { } }
+    /// <summary>Сохранить список. Ошибка не роняет программу, но пишется в error.log (аудит P-15: раньше глоталась молча).</summary>
+    public static void Save(Store s)
+    {
+        try { Storage.Save(StoreFile, s); }
+        catch (Exception e) { ErrorLog.Append($"{DateTime.Now:u} Обращения: не удалось сохранить {StoreFile}: {PrivacyGuard.Scrub(e.Message)}\n"); }
+    }
+
+    /// <summary>
+    /// Изменить список обращений в потоке окна (аудит P-15). Ответ сервера приходит вне этого потока, а окно
+    /// «Мои обращения» в это время может перебирать тот же список. Без окна (тесты) выполняется сразу.
+    /// </summary>
+    internal static T OnUi<T>(Func<T> change)
+    {
+        var d = System.Windows.Application.Current?.Dispatcher;
+        return d == null || d.CheckAccess() || d.HasShutdownStarted ? change() : d.Invoke(change);
+    }
 
     public static int UnreadCount(Store s) => s.Items.Count(t => t.Unread);
 
@@ -220,16 +235,19 @@ public static class Support
             if (!doc.RootElement.TryGetProperty("id", out var idEl) || !idEl.TryGetInt32(out var id))
                 throw new SendException("Сервер ответил непонятно. Попробуйте позже");
             var code = doc.RootElement.TryGetProperty("code", out var c) ? c.GetString() ?? "" : "";
-            var ticket = store.Items.FirstOrDefault(t => t.Id == id) ?? new Ticket { Id = id };
-            ticket.Token = token;
-            ticket.Code = code;
-            ticket.Created = ticket.Created == default ? DateTime.Now : ticket.Created;
-            ticket.Preview = Regex.Replace(text, @"\s+", " ").Trim() is { Length: > 90 } p ? p[..90] + "…" : Regex.Replace(text, @"\s+", " ").Trim();
-            ticket.Contact = contact?.Value;
-            if (!store.Items.Contains(ticket)) store.Items.Insert(0, ticket);
-            if (contact != null) { store.ContactKind = contact.Kind; store.ContactValue = contact.Value; }
-            Save(store);
-            return ticket;
+            return OnUi(() =>
+            {
+                var ticket = store.Items.FirstOrDefault(t => t.Id == id) ?? new Ticket { Id = id };
+                ticket.Token = token;
+                ticket.Code = code;
+                ticket.Created = ticket.Created == default ? DateTime.Now : ticket.Created;
+                ticket.Preview = Regex.Replace(text, @"\s+", " ").Trim() is { Length: > 90 } p ? p[..90] + "…" : Regex.Replace(text, @"\s+", " ").Trim();
+                ticket.Contact = contact?.Value;
+                if (!store.Items.Contains(ticket)) store.Items.Insert(0, ticket);
+                if (contact != null) { store.ContactKind = contact.Kind; store.ContactValue = contact.Value; }
+                Save(store);
+                return ticket;
+            });
         }
     }
 
@@ -250,26 +268,30 @@ public static class Support
             if (!resp.IsSuccessStatusCode) return changed;
             using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
             if (!doc.RootElement.TryGetProperty("tickets", out var arr) || arr.ValueKind != JsonValueKind.Array) return changed;
-            foreach (var e in arr.EnumerateArray())
+            OnUi(() =>
             {
-                if (!e.TryGetProperty("id", out var idEl) || !idEl.TryGetInt32(out var id)) continue;
-                if (open.FirstOrDefault(t => t.Id == id) is not { } t) continue;
-                string? Str(string n) => e.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
-                long upd = e.TryGetProperty("updated", out var u) && u.TryGetInt64(out var l) ? l : 0;
-                var status = Str("status") is Work or Fixed or Closed or New ? Str("status")! : New;
-                var reply = Str("reply");
-                bool tg = e.TryGetProperty("tg", out var g) && g.ValueKind == JsonValueKind.True;
-                bool differs = status != t.Status || reply != t.Reply || Str("fixVersion") != t.FixVersion;
-                t.Tg = tg;
-                if (!differs && upd == t.Updated) continue;
-                t.Updated = upd;
-                if (!differs) continue;
-                t.Status = status; t.Reply = reply; t.FixVersion = Str("fixVersion");
-                t.Unread = true;
-                changed.Add(t);
-            }
-            store.LastPoll = t0;
-            Save(store);
+                foreach (var e in arr.EnumerateArray())
+                {
+                    if (!e.TryGetProperty("id", out var idEl) || !idEl.TryGetInt32(out var id)) continue;
+                    if (open.FirstOrDefault(t => t.Id == id) is not { } t) continue;
+                    string? Str(string n) => e.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+                    long upd = e.TryGetProperty("updated", out var u) && u.TryGetInt64(out var l) ? l : 0;
+                    var status = Str("status") is Work or Fixed or Closed or New ? Str("status")! : New;
+                    var reply = Str("reply");
+                    bool tg = e.TryGetProperty("tg", out var g) && g.ValueKind == JsonValueKind.True;
+                    bool differs = status != t.Status || reply != t.Reply || Str("fixVersion") != t.FixVersion;
+                    t.Tg = tg;
+                    if (!differs && upd == t.Updated) continue;
+                    t.Updated = upd;
+                    if (!differs) continue;
+                    t.Status = status; t.Reply = reply; t.FixVersion = Str("fixVersion");
+                    t.Unread = true;
+                    changed.Add(t);
+                }
+                store.LastPoll = t0;
+                Save(store);
+                return 0;
+            });
         }
         catch (Exception) when (!ct.IsCancellationRequested) { /* сервер недоступен: спросим в следующий раз */ }
         return changed;

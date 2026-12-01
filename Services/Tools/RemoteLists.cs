@@ -44,6 +44,17 @@ public static class RemoteLists
 
     public static string? CachedPath(RemoteList l) => File.Exists(PathOf(l)) ? PathOf(l) : null;
 
+    /// <summary>Копия есть, но пора обновить (EnsureAsync пойдет в сеть).</summary>
+    public static bool IsStale(RemoteList l) =>
+        File.Exists(PathOf(l)) && DateTime.Now - File.GetLastWriteTime(PathOf(l)) >= l.Refresh;
+
+    /// <summary>Отметка копии: изменилась ли она после обновления. Null — копии нет.</summary>
+    public static DateTime? Stamp(RemoteList l)
+    {
+        try { return File.Exists(PathOf(l)) ? File.GetLastWriteTimeUtc(PathOf(l)) : null; }
+        catch (Exception) { return null; }
+    }
+
     /// <summary>
     /// Свежая копия, если пора обновить. При ошибке сети или подозрительном ответе остается прежняя.
     /// Возвращает число строк в копии после попытки.

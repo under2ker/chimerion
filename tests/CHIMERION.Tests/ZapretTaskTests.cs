@@ -174,4 +174,19 @@ public class ZapretArgsSafetyTests
         Assert.Equal(Utf16(ZapretTask.Xml(ZapretTask.HelperExe, "stop", sid)), blobs[1]);
         Assert.True(script.IndexOf("WriteAllBytes", StringComparison.Ordinal) < script.IndexOf("/Create", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public void Remove_script_deletes_both_tasks_and_helper_and_data_only_on_request()
+    {
+        // Аудит T-08: убрать то, что программа ставила в Windows
+        var keep = ZapretTask.RemoveScript(withData: false);
+        Assert.Contains($"/Delete /TN '{ZapretTask.StartName}' /F", keep);
+        Assert.Contains($"/Delete /TN '{ZapretTask.StopName}' /F", keep);
+        Assert.Contains($"Remove-Item -LiteralPath '{ZapretTask.HelperDir}' -Recurse", keep);
+        Assert.DoesNotContain(ZapretTool.Dir, keep);
+        var all = ZapretTask.RemoveScript(withData: true);
+        Assert.Contains($"Remove-Item -LiteralPath '{ZapretTool.Dir}' -Recurse", all);
+        // Родительские папки удаляются, только если пустые
+        Assert.Contains("-not (Get-ChildItem -LiteralPath $p -Force)", all);
+    }
 }

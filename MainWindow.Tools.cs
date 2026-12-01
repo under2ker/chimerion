@@ -262,7 +262,7 @@ public partial class MainWindow
             // Запуск вместе с Windows идет без прав администратора. Обход zapret запускается заданием Планировщика,
             // созданным при первом включении (ZapretTask): без вопроса Windows. Заданий нет (включали в старой версии):
             // не спрашиваем права при каждом входе, а говорим, как включить один раз
-            if (t.NeedsAdmin && !DnsSwitcher.IsAdmin() && AutoStart.StartedHidden && !t.IsRunning() && !(t is ZapretTool && ZapretTask.Ready()))
+            if (t.NeedsAdmin && !DnsSwitcher.IsAdmin() && AutoStart.StartedHidden && !t.IsRunning() && !(t is ZapretTool && await ZapretTask.ReadyAsync()))
             {
                 Log($"{t.Title}: ждет разрешения. Включите обход один раз в окне «Telegram и YouTube»: Windows спросит права, дальше он будет включаться сам");
                 ShowToast($"{t.Title}: включите обход один раз в окне «Telegram и YouTube», дальше он будет запускаться сам", "Warn");
@@ -310,6 +310,56 @@ public partial class MainWindow
     }
 
     /// <summary>Пункты трея «Telegram» и «YouTube и Discord»: текст по текущему состоянию.</summary>
+    /// <summary>
+    /// «Убрать, что программа ставила в Windows» (аудит T-08): задания zapret, копия программы в Program Files и по желанию
+    /// скачанный zapret. Пока обход включен, ничего не трогаем: winws держит файлы, а сторож создал бы задания заново.
+    /// </summary>
+    private async Task RemoveSystemLeftoversAsync()
+    {
+        var zapret = _tools.OfType<ZapretTool>().FirstOrDefault();
+        if (zapret != null && (zapret.IsRunning() || zapret.State.Enabled))
+        {
+            DnexDialog.Show("Сначала выключите обход", "Обход YouTube и Discord сейчас включен. Выключите его на главной, затем повторите.", DialogKind.Warn);
+            return;
+        }
+        bool leftovers, data;
+        using (var check = Loading.Begin(this, "Ищу, что программа ставила…", "Ищу…"))
+        {
+            (leftovers, data) = await Task.Run(() => (ZapretTask.HasLeftovers(), ZapretTask.HasData()));
+            check.Done();
+        }
+        if (!leftovers && !data)
+        {
+            DnexDialog.Show("Убирать нечего", "Заданий zapret и копии программы в Program Files нет.", DialogKind.Info);
+            return;
+        }
+        var (yes, withData) = DnexDialog.AskWithOption("Убрать, что программа ставила в Windows?",
+            (leftovers ? "Будут удалены задания «" + ZapretTask.StartName + "» и «" + ZapretTask.StopName + "» и папка " + ZapretTask.HelperDir + ". " : "")
+            + "Windows один раз спросит права администратора. Если позже снова включить обход, программа создаст их заново.",
+            data ? "Удалить и скачанный zapret со списками сайтов (" + ZapretTool.Dir + ")" : null, "Убрать");
+        if (!yes) return;
+        using var load = Loading.Begin(this, "Убираю, что программа ставила…", "Убираю…");
+        try
+        {
+            await ZapretTask.RemoveAsync(withData);
+            var left = await Task.Run(() => ZapretTask.HasLeftovers() || withData && ZapretTask.HasData());
+            if (left)
+            {
+                Log("Убрать установленное: часть файлов или заданий осталась");
+                load.Done("Убрано не все: часть файлов занята", LoadResult.Bad);
+            }
+            else
+            {
+                Log(withData ? "Убраны задания zapret, копия программы в Program Files и скачанный zapret" : "Убраны задания zapret и копия программы в Program Files");
+                load.Done("Убрано");
+            }
+        }
+        catch (OperationCanceledException) { load.Done("Права администратора не выданы", LoadResult.Cancel); }
+        catch (Exception e) { Log("Не удалось убрать установленное: " + e.Message); load.Done("Не удалось убрать", LoadResult.Bad); }
+        UpdateToolsTray();
+        RefreshToolSwitches();
+    }
+
     private void UpdateToolsTray()
     {
         ModeWindow.Refresh(); // окно «Режим» показывает то же состояние программ
@@ -330,6 +380,10 @@ public partial class MainWindow
     private async Task ToggleToolFromTrayAsync(Tool t)
     {
         if (t is ZapretTool { Picking: true }) { ShowToast($"{t.Title}: подождите, идет подбор стратегии", "Warn"); return; }
+        // Облачко: включение zapret ждет списки, задания и права, окно не должно казаться зависшим (аудит T-09).
+        // Сообщения ниже во время действия идут в него же
+        var turningOff = t.IsInstalled && t.IsRunning();
+        using var load = Loading.Begin(this, turningOff ? $"Выключаю {t.Title}…" : $"Включаю {t.Title}…", turningOff ? "Выключаю…" : "Включаю…");
         try
         {
             if (t.IsInstalled && t.IsRunning()) { await t.DisableAsync(); Log($"{t.Title}: выключено"); ShowToast($"{t.Title}: выключено"); }
@@ -350,6 +404,7 @@ public partial class MainWindow
             Log($"{t.Title}: не получилось: {ex.Message}");
             ShowToast($"{t.Title}: не получилось, подробности в журнале", "Bad");
         }
+        load.Done();
         UpdateToolsTray();
     }
 
