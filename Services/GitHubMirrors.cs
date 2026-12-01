@@ -13,6 +13,33 @@ public static class GitHubMirrors
     /// <summary>Прокси для файлов релизов github.com: адрес релиза дописывается после префикса.</summary>
     internal static string[] ReleaseProxies = { "https://ghfast.top/", "https://gh-proxy.com/", "https://ghproxy.net/" };
 
+    /// <summary>
+    /// Заголовок обычного браузера для сторонних прокси (аудит U-19). Подменить файл они не могут, но видят адрес
+    /// человека; пусть хотя бы не видят, что это CHIMERION.
+    /// </summary>
+    internal const string NeutralUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
+
+    /// <summary>Адрес ведет на сторонний прокси из <see cref="ReleaseProxies"/>.</summary>
+    internal static bool IsThirdPartyProxy(Uri? u) =>
+        u != null && ReleaseProxies.Any(p => u.AbsoluteUri.StartsWith(p, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Обработчик для HttpClient: на сторонние прокси уходит <see cref="NeutralUserAgent"/>, остальным — как было.</summary>
+    internal static HttpMessageHandler Handler(HttpMessageHandler? inner = null) => new NeutralProxyHandler(inner ?? new HttpClientHandler());
+
+    private sealed class NeutralProxyHandler(HttpMessageHandler inner) : DelegatingHandler(inner)
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            // Заголовки клиента по умолчанию уже перенесены в запрос: заменяем только у прокси
+            if (IsThirdPartyProxy(request.RequestUri))
+            {
+                request.Headers.UserAgent.Clear();
+                request.Headers.UserAgent.ParseAdd(NeutralUserAgent);
+            }
+            return base.SendAsync(request, ct);
+        }
+    }
+
     /// <summary>Сколько ждать ответа одного пути, прежде чем пробовать следующий.</summary>
     internal static TimeSpan AttemptTimeout = TimeSpan.FromSeconds(20);
 

@@ -63,7 +63,7 @@ public static class Updater
         // Файлы релиза отдаются через перенаправление на хранилище GitHub: переходы разрешены
         // Предел текста (сумма, подпись): чужое зеркало не забьет память бесконечным ответом (аудит U-12). Архив
         // качается потоком, его предел — MaxDownloadBytes
-        var c = new HttpClient { Timeout = TimeSpan.FromMinutes(5), MaxResponseContentBufferSize = 1024 * 1024 };
+        var c = new HttpClient(GitHubMirrors.Handler()) { Timeout = TimeSpan.FromMinutes(5), MaxResponseContentBufferSize = 1024 * 1024 };
         c.DefaultRequestHeaders.UserAgent.ParseAdd("CHIMERION-updater/1.0");
         return c;
     }

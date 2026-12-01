@@ -30,7 +30,7 @@ public static class GitHubRelease
 
     private static HttpClient CreateDownload()
     {
-        var c = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
+        var c = new HttpClient(Dnex.Services.GitHubMirrors.Handler()) { Timeout = TimeSpan.FromMinutes(10) };
         c.DefaultRequestHeaders.UserAgent.ParseAdd("CHIMERION-tools/1.0");
         return c;
     }

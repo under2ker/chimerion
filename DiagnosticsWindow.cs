@@ -65,6 +65,22 @@ internal sealed class DiagnosticsWindow
 
     private static DiagnosticsWindow? _open;
 
+    /// <summary>
+    /// «Новое обращение» из других окон (аудит UI-08): проверить и открыть форму с отчетом. Задает главное окно,
+    /// у которого есть настройки и журнал; без него (тесты) форма открывается без отчета, как раньше.
+    /// </summary>
+    internal static Action? ReportWithCheck;
+
+    /// <summary>Новое обращение: через проверку с отчетом, если можно, иначе сразу пустая форма.</summary>
+    internal static void NewTicket()
+    {
+        if (ReportWithCheck is { } r) r();
+        else ReportWindow.Show(() => null, () => AutoStart.OpenUrl(Diagnostics.IssuesUrl), _ => { });
+    }
+
+    /// <summary>Видна, пока идет проверка перед обращением: открыть форму сразу, без отчета.</summary>
+    private Button _skip = null!;
+
     /// <param name="report">
     /// «Сообщить о сбое»: после проверки сразу открыть обращение разработчику с приложенным отчетом. «Диагностика» без него
     /// только проверяет и показывает итог.
@@ -77,7 +93,7 @@ internal sealed class DiagnosticsWindow
             DnexDialog.Present(_open._w);
             if (report)
             {
-                if (_open._running) _open._reportAfterRun = true;
+                if (_open._running) { _open._reportAfterRun = true; _open._skip.Visibility = Visibility.Visible; }
                 else _ = _open.BusyAsync(_open.ReportAsync);
             }
             return;
@@ -139,6 +155,14 @@ internal sealed class DiagnosticsWindow
 
         Button Add(string text, string style, Action click) { var b = Ui.Action(text, style, click); _buttons.Add(b); return b; }
         var left = new StackPanel { Orientation = Orientation.Horizontal };
+        // Не в _buttons: кнопка нужна именно во время проверки, когда остальные выключены
+        _skip = Ui.Action("Пропустить проверку", "Strong", () =>
+        {
+            _reportAfterRun = false;
+            _skip.Visibility = Visibility.Collapsed;
+            _ = ReportAsync();
+        }).With(b => { b.Margin = new Thickness(0, 0, 8, 0); b.Visibility = Visibility.Collapsed; b.ToolTip = "Открыть форму обращения сразу, без отчета диагностики"; });
+        left.Children.Add(_skip);
         left.Children.Add(Add("Скопировать отчет", "Strong", () => _ = BusyAsync(CopyAsync)).With(b => b.Margin = new Thickness(0, 0, 8, 0)));
         left.Children.Add(Add("Отчет в один клик", "Strong", () => _ = BusyAsync(OneClickAsync)).With(b => { b.Margin = new Thickness(0, 0, 8, 0); b.ToolTip = "Проверить, собрать отчет, сохранить его на рабочий стол, скопировать и показать файл"; }));
         left.Children.Add(Add("История сети", "Strong", () => NetHistoryWindow.Show(DnexDialog.OwnerOf(_w))).With(b => { b.Margin = new Thickness(0, 0, 8, 0); b.ToolTip = "Что программа меняла в настройках сети, когда и почему"; }));
@@ -155,6 +179,7 @@ internal sealed class DiagnosticsWindow
     {
         _running = true;
         foreach (var b in _buttons) b.IsEnabled = b.IsCancel;
+        _skip.Visibility = _reportAfterRun ? Visibility.Visible : Visibility.Collapsed;
         _list.Children.Clear();
         _state.Text = _reportAfterRun
             ? "Проверяю подключение, сервисы и программы, чтобы приложить отчет к обращению. Это до 20 секунд, потом откроется форма…"
@@ -176,6 +201,7 @@ internal sealed class DiagnosticsWindow
         load.Dispose();
         foreach (var b in _buttons) b.IsEnabled = true;
         _running = false;
+        _skip.Visibility = Visibility.Collapsed;
         // «Сообщить о сбое»: форма обращения открывается и без отчета, если проверка не удалась (отправить можно и так)
         // Не IsLoaded: страница, встроенная в главное окно, своего окна не показывает. Закрыли за время проверки: не открываем
         if (_reportAfterRun && _open == this) { _reportAfterRun = false; await BusyAsync(ReportAsync); }

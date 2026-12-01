@@ -50,7 +50,7 @@ internal static class TicketsWindow
         var write = Ui.Action("Новое обращение", "Strong", () =>
         {
             w.Close();
-            ReportWindow.Show(() => null, () => AutoStart.OpenUrl(Diagnostics.IssuesUrl), _ => { });
+            DiagnosticsWindow.NewTicket(); // сначала проверка, чтобы приложить отчет (аудит UI-08)
         });
         root.Children.Add(Ui.Footer(new Border(), close, write));
         return root;

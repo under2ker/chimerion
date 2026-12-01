@@ -211,6 +211,30 @@ internal static class DnexDialog
     }
 
     /// <summary>
+    /// Вопрос с тремя ответами: true — первая кнопка, false — вторая, null — третья, Esc или закрытие окна.
+    /// </summary>
+    public static bool? AskThree(string title, string text, string yes, string no, string cancel,
+                                 DialogKind kind = DialogKind.Warn, string windowTitle = "Вопрос",
+                                 [System.Runtime.CompilerServices.CallerMemberName] string member = "",
+                                 [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)
+    {
+        using var operation = Services.SupportTrace.Begin($"Вопрос {member}:{line}");
+        bool? result = null;
+        var w = CreateWindow(windowTitle, Ui.Narrow);
+        var root = Body(title, text, kind);
+        var yesBtn = Ui.Action(yes, "Primary", () => { result = true; w.Close(); });
+        yesBtn.IsDefault = true;
+        var noBtn = Ui.Action(no, "Ghost", () => { result = false; w.Close(); });
+        var cancelBtn = Ui.Action(cancel, "Ghost", () => w.Close());
+        cancelBtn.IsCancel = true;
+        root.Children.Add(Ui.Footer(null, yesBtn, noBtn, cancelBtn));
+        w.Content = root;
+        w.ShowDialog();
+        operation.Detail($"Ответ={(result is { } r ? r.ToString() : "отмена")}");
+        return result;
+    }
+
+    /// <summary>
     /// Вопрос с необязательной галочкой (option == null — без нее). Возвращает подтверждение и состояние галочки.
     /// danger: кнопка красная и Enter ее не нажимает.
     /// </summary>

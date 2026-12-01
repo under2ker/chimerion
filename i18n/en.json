@@ -3240,5 +3240,12 @@
  "{0}: поставлена непроверенная версия {1} по вашему согласию": "{0}: unverified version {1} installed with your consent",
  "{0}: непроверенная версия {1} не поставлена": "{0}: unverified version {1} was not installed",
  "Файл {0} версии {1} на GitHub отличается от проверенного разработчиком CHIMERION. Установка отменена: возможно, релиз подменили": "File {0} of version {1} on GitHub differs from the one verified by the CHIMERION developer. Installation cancelled: the release may have been tampered with",
- "Версия {0} еще не проверена разработчиком CHIMERION, установка отменена": "Version {0} is not verified by the CHIMERION developer yet, installation cancelled"
+ "Версия {0} еще не проверена разработчиком CHIMERION, установка отменена": "Version {0} is not verified by the CHIMERION developer yet, installation cancelled",
+ "Сохранить изменения?": "Save changes?",
+ "В настройках есть изменения, которые еще не сохранены. Если не сохранить, они пропадут.": "Settings have unsaved changes. If you don't save them, they will be lost.",
+ "Не сохранять": "Don't save",
+ "Остаться": "Stay",
+ "Пропустить проверку": "Skip check",
+ "Открыть форму обращения сразу, без отчета диагностики": "Open the request form right away, without the diagnostics report",
+ "Сервер не дослал ответ за {0} с": "The server did not finish the response in {0} s"
 }

@@ -127,6 +127,46 @@ public partial class SettingsWindow : Window
         (_settings.Language == "en" ? LangEn : LangRu).IsChecked = true;
         // Открывается вкладка, на которой окно закрыли в прошлый раз
         ((System.Windows.Controls.RadioButton)Nav.Children[Math.Clamp(_lastTab, 0, Nav.Children.Count - 1)]).IsChecked = true;
+        // Снимок полей при открытии: с ним сравнивается, есть ли несохраненные изменения (аудит UI-09)
+        Collect(Content as DependencyObject);
+        _baseline = Snapshot();
+    }
+
+    private readonly List<System.Windows.Controls.CheckBox> _boxes = new();
+    private readonly List<System.Windows.Controls.TextBox> _fields = new();
+    private string _baseline = "";
+    private bool _closed, _discarded;
+
+    private void Collect(DependencyObject? root)
+    {
+        if (root == null) return;
+        if (root is System.Windows.Controls.CheckBox c) _boxes.Add(c);
+        else if (root is System.Windows.Controls.TextBox t) _fields.Add(t);
+        foreach (var child in LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>()) Collect(child);
+    }
+
+    /// <summary>Значения всех галочек и полей, страна и цвета: то, что «Сохранить» запишет в файл.</summary>
+    private string Snapshot() =>
+        string.Join("|", _boxes.Select(b => b.IsChecked?.ToString() ?? "-")) + "\n" +
+        string.Join("\u0001", _fields.Select(f => f.Text)) + "\n" + _country + "\n" + _theme + "\n" +
+        string.Join(";", _colors.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => p.Key + "=" + p.Value));
+
+    /// <summary>
+    /// В окне поменяли что-то и не сохранили (аудит UI-09). Поменяли и вернули как было — изменений нет.
+    /// Закрытое окно изменений не держит: «Отмена» и «Сохранить» вопроса не вызывают.
+    /// </summary>
+    public bool HasUnsavedChanges => !_closed && !_discarded && !Saved && Snapshot() != _baseline;
+
+    /// <summary>«Сохранить» из вопроса при уходе: те же проверки полей, ошибка показывается у поля, окно остается.</summary>
+    internal void RequestSave() => Save_Click(this, new RoutedEventArgs());
+
+    /// <summary>«Не сохранять» из вопроса при уходе: как «Отмена».</summary>
+    internal void DiscardChanges() { _discarded = true; Close(); }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        _closed = true; // до подписчиков Closed: главное окно уже не спросит про изменения
+        base.OnClosed(e);
     }
 
     /// <summary>Последняя открытая вкладка (на время работы программы).</summary>
@@ -298,7 +338,7 @@ public partial class SettingsWindow : Window
     private void License_Click(object sender, RoutedEventArgs e) => AutoStart.OpenUrl($"https://github.com/{UpdateChecker.Repo}/blob/main/LICENSE");
     private void Changelog_Click(object sender, RoutedEventArgs e) => AutoStart.OpenUrl($"https://github.com/{UpdateChecker.Repo}/blob/main/CHANGELOG.md");
     private void Issues_Click(object sender, RoutedEventArgs e) =>
-        ReportWindow.Show(() => null, () => AutoStart.OpenUrl(Diagnostics.IssuesUrl), _ => { });
+        DiagnosticsWindow.NewTicket(); // сначала проверка, чтобы приложить отчет (аудит UI-08)
 
     // Telegram: канал, чат и его темы. Ссылки на темы (t.me/c/...) открываются у тех, кто уже вступил в чат
     private const string TgChannel = "https://t.me/chimeriondns", TgChat = "https://t.me/+rXN4fR7HWcxlMTYy", TgChatTopic = "https://t.me/c/4330210118/";

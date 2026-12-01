@@ -33,6 +33,7 @@ public partial class MainWindow
     /// <summary>Главная, панель управления или открытый раздел: видна одна часть, пункт меню подсвечен.</summary>
     private void ShowView(View view)
     {
+        if (view != View.Page && !LeavePageAllowed(() => ShowView(view))) return;
         if (view != View.Page && _page != null) { _page = null; PageHost.Content = null; }
         RootGrid.Visibility = view == View.Panel ? Visibility.Visible : Visibility.Collapsed;
         DashboardHost.Visibility = view == View.Home ? Visibility.Visible : Visibility.Collapsed;
@@ -44,6 +45,9 @@ public partial class MainWindow
     /// <summary>Показать раздел страницей. false: главное окно скрыто (в трее), раздел откроется отдельным окном.</summary>
     private bool EmbedPage(Window w)
     {
+        // Уход с настроек с несохраненными изменениями: сначала вопрос (аудит UI-09). true: раздел не откроется
+        // отдельным окном, а откроется страницей после ответа «Сохранить» или «Не сохранять»
+        if (_page != null && !ReferenceEquals(_page, w) && !LeavePageAllowed(() => DnexDialog.Present(w))) return true;
         if (!IsVisible)
         {
             // Раздел уже страница (содержимое у главного окна): отдельным окном его не показать, выводим главное из трея
@@ -69,6 +73,34 @@ public partial class MainWindow
         MarkNav(NavFor(DnexDialog.KeyOf(w)));
         if (!entry.Page.IsLoaded) w.RaiseEvent(new RoutedEventArgs(LoadedEvent)); // подписчики Loaded окна ждут показа
         return true;
+    }
+
+    /// <summary>
+    /// Можно ли уйти с текущей страницы (аудит UI-09). Настройки с несохраненными изменениями спрашивают:
+    /// «Сохранить» — сохранить и перейти (ошибка в поле — остаться у поля), «Не сохранять» — как «Отмена»,
+    /// «Остаться» — никуда не уходить. retry повторяет переход после сохранения.
+    /// </summary>
+    private bool LeavePageAllowed(Action retry)
+    {
+        if (_page is not SettingsWindow s || !s.HasUnsavedChanges) return true;
+        switch (DnexDialog.AskThree("Сохранить изменения?",
+                    "В настройках есть изменения, которые еще не сохранены. Если не сохранить, они пропадут.",
+                    "Сохранить", "Не сохранять", "Остаться", windowTitle: "Настройки"))
+        {
+            case true:
+                EventHandler after = (_, _) => { if (s.Saved) Dispatcher.BeginInvoke(retry); };
+                s.Closed += after;
+                s.RequestSave();
+                // Ошибка в поле: окно осталось, переход отменен (иначе он случился бы при следующем «Сохранить»).
+                // Окно выключено — идет настройка автозапуска, переход после нее
+                if (!s.Saved && s.IsEnabled) s.Closed -= after;
+                return false;
+            case false:
+                s.DiscardChanges();
+                return true;
+            default:
+                return false;
+        }
     }
 
     /// <summary>Предел ширины страницы раздела: шире строки и карточки читаются хуже.</summary>

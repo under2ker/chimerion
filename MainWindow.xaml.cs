@@ -75,6 +75,8 @@ public partial class MainWindow : Window
         });
         ZapretTool.ListWarning = msg => Log("YouTube и Discord: " + msg);
         // Версия сторонней программы, которой нет в проверенных (аудит T-13): ставится только с согласия человека
+        // «Новое обращение» в «Моих обращениях» и в настройках: проверка и форма с отчетом (аудит UI-08)
+        DiagnosticsWindow.ReportWithCheck = () => DiagnosticsWindow.Show(_settings, _tools, LogForReportAsync, Log, DiagFixAsync, report: true);
         Tool.ConfirmUnverified = (t, r) => Dispatcher.InvokeAsync(() =>
         {
             var yes = DnexDialog.Ask($"Версия {r.Tag} еще не проверена",

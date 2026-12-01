@@ -11,14 +11,16 @@ permissions:
   id-token: write
   attestations: write
 
+# Действия закреплены по полному SHA, а не по тегу (аудит U-16): тег автор действия может перевесить на другой код.
+# Новую версию брать так: gh api repos/<действие>/commits/<тег> --jq .sha
 jobs:
   release:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
-          dotnet-version: 8.0.x
+          dotnet-version: 8.0.428 # точная версия SDK (аудит U-16); новую ставить осознанно
       - name: Версия из CHIMERION.csproj
         id: ver
         shell: pwsh
@@ -37,11 +39,11 @@ jobs:
           # Рядом с программой аварийный сброс DNS (reset-dns.cmd): на него ссылаются README и окно выхода.
           # Обновление из программы берет из архива только exe, лишние файлы ему не мешают
           Compress-Archive -Path out/CHIMERION.exe, reset-dns.cmd, reset-dns.ps1 -DestinationPath "CHIMERION-$v-win-x64.zip"
-      - uses: actions/attest-build-provenance@v2
+      - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
         with:
           subject-path: |
             CHIMERION-${{ steps.ver.outputs.version }}-win-x64.zip
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-zip
           path: |
