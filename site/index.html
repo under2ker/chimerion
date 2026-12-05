@@ -404,6 +404,51 @@ h2 { font: 650 clamp(27px, 3.3vw, 42px)/1.1 var(--display); letter-spacing: -.03
 .tool-note a { color:var(--stone); }
 @media (max-width:760px) { .tool-grid,.section-heading { grid-template-columns:1fr; } .section-heading { gap:16px; } .tool { padding:24px; } }
 
+/* ---------- Два DNS: схема с переключателем ---------- */
+.split-card { background: var(--panel); border: 1px solid var(--line-soft); border-radius: 22px; box-shadow: var(--edge); padding: clamp(18px, 3vw, 32px); }
+.split .switch { max-width: 360px; margin: 0 auto clamp(28px, 4vw, 44px); }
+.split[data-on="1"] .switch .thumb { transform: translateX(100%); }
+.route { position: relative; display: grid; gap: clamp(44px, 6vw, 64px); }
+.route-lines { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.r-top { display: flex; justify-content: center; }
+.r-mid, .r-bottom { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: clamp(8px, 1.6vw, 18px); }
+.r-mid .smart { grid-column: 1 / 4; justify-self: center; }
+.r-mid .common { grid-column: 4; justify-self: center; }
+.node { position: relative; z-index: 1; display: inline-flex; align-items: center; height: 40px; padding: 0 18px; border-radius: 999px; background: var(--deep);
+  border: 1px solid var(--line); font: 600 14px/1 var(--text); white-space: nowrap; transition: opacity .35s, border-color .35s, color .35s; }
+.node.smart { border-color: var(--lime); color: var(--lime); box-shadow: 0 0 22px rgba(197, 242, 58, .14); }
+.split[data-on="0"] .node.common { opacity: .4; }
+.site { position: relative; z-index: 1; display: flex; flex-direction: column; justify-content: center; gap: 4px; min-height: 64px; padding: 12px 14px;
+  border-radius: 14px; background: var(--deep); border: 1px solid var(--line); text-align: center; transition: border-color .35s; }
+.site b { font-size: 15px; line-height: 1.2; }
+.site small { color: var(--fog); font-size: 12px; line-height: 1.3; }
+.site.ai, .split[data-on="0"] .site.rest { border-color: rgba(197, 242, 58, .45); }
+.split[data-on="1"] .site.rest { border-color: rgba(243, 242, 236, .35); }
+.route-lines path { fill: none; stroke-width: 1.5; stroke-linejoin: round; }
+.route-lines .base { stroke: var(--line); }
+.route-lines .lime { stroke: var(--lime); }
+.route-lines .bone { stroke: var(--bone); }
+/* Линия «прорисовывается» от источника, по ней бегут точки-запросы */
+.route-lines .lit { stroke-dasharray: 1; stroke-dashoffset: 1; opacity: .55; transition: stroke-dashoffset .7s cubic-bezier(.2,.7,.2,1); }
+.route-lines .dots { stroke-width: 3; stroke-linecap: round; stroke-dasharray: 0 14; opacity: 0; transition: opacity .3s; animation: route-flow 1.1s linear infinite; }
+.route-lines .on .lit { stroke-dashoffset: 0; }
+.route-lines .on .dots { opacity: 1; transition-delay: .45s; }
+@keyframes route-flow { to { stroke-dashoffset: -14; } }
+.route-note { margin: clamp(22px, 3vw, 34px) 0 0; text-align: center; color: var(--soft); font-size: 15px; }
+@media (max-width: 640px) {
+  .split-card { padding: 16px 14px; }
+  .r-mid, .r-bottom { gap: 6px; }
+  .r-mid .common { justify-self: end; }
+  .node { height: 34px; padding: 0 10px; font-size: 12.5px; }
+  .site { min-height: 52px; padding: 8px 2px; border-radius: 12px; }
+  .site b { font-size: 11.5px; }
+  .site small { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .route-lines .dots { display: none; }
+  .route-lines .lit, .node, .site { transition: none; }
+}
+
 </style>
 </head>
 <body>
@@ -540,6 +585,34 @@ h2 { font: 650 clamp(27px, 3.3vw, 42px)/1.1 var(--display); letter-spacing: -.03
         <article class="tool"><span class="tool-index">03 · Telegram</span><h3>Telegram через прокси</h3><p>Запуск TG WS Proxy и состояние его работы в программе. Управление рядом с остальными инструментами.</p><div class="tool-tags"><span>TG WS Proxy</span><span>Один переключатель</span></div></article>
       </div>
       <p class="tool-note">CHIMERION не заменяет VPN для всего трафика и не скрывает вашу личность в интернете. <a href="#compare">Сравнить способы подключения</a></p>
+    </div>
+  </section>
+
+  <section class="band alt split" id="split" data-on="1" aria-labelledby="split-h">
+    <div class="wrap">
+      <div class="section-heading"><div><p class="eyebrow">Режим «Два DNS»</p><h2 id="split-h">Как это работает</h2></div><p class="intro">Нейросети идут через Smart DNS, а остальные сайты через общий DNS, например Cloudflare или Google. Банки, почта и Госуслуги открываются так же, как без программы.</p></div>
+      <div class="split-card">
+        <div class="switch" role="group" aria-label="Режим «Два DNS»">
+          <span class="thumb" aria-hidden="true"></span>
+          <button type="button" aria-pressed="false" data-v="0">Выключены</button>
+          <button type="button" aria-pressed="true" data-v="1">Включены</button>
+        </div>
+        <div class="route" role="img" aria-label="Схема: компьютер отправляет запросы нейросетей в Smart DNS, а запросы остальных сайтов в общий DNS">
+          <svg class="route-lines" aria-hidden="true"></svg>
+          <div class="r-top"><span class="node" data-n="pc">Ваш компьютер</span></div>
+          <div class="r-mid">
+            <span class="node smart" data-n="smart">Smart DNS</span>
+            <span class="node common" data-n="common">Общий DNS</span>
+          </div>
+          <div class="r-bottom">
+            <span class="site ai" data-n="gpt"><b>ChatGPT</b></span>
+            <span class="site ai" data-n="claude"><b>Claude</b></span>
+            <span class="site ai" data-n="gemini"><b>Gemini</b></span>
+            <span class="site rest" data-n="rest"><b>Остальные сайты</b><small>банки, почта, Госуслуги</small></span>
+          </div>
+        </div>
+        <p class="route-note" aria-live="polite" data-on="Включены: нейросети через Smart DNS, остальные сайты через общий DNS." data-off="Выключены: весь интернет идет через Smart DNS.">Включены: нейросети через Smart DNS, остальные сайты через общий DNS.</p>
+      </div>
     </div>
   </section>
 
@@ -962,6 +1035,85 @@ h2 { font: 650 clamp(27px, 3.3vw, 42px)/1.1 var(--display); letter-spacing: -.03
     Object.assign(open.big.style, { transition: "none", left: t.left + "px", top: t.top + "px", width: t.width + "px", height: t.height + "px" });
     open.big.getBoundingClientRect(); open.big.style.transition = "";
   });
+})();
+</script>
+<script>
+// «Два DNS»: линии схемы считаются по настоящему положению плашек, по включенным бегут точки-запросы
+(() => {
+  const sec = document.querySelector(".split");
+  if (!sec) return;
+  const route = sec.querySelector(".route"), svg = sec.querySelector(".route-lines");
+  const note = sec.querySelector(".route-note"), buttons = sec.querySelectorAll(".switch button");
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const NS = "http://www.w3.org/2000/svg";
+  // откуда, куда, цвет, когда горит: "1" режим включен, "0" выключен, "a" всегда
+  const edges = [
+    ["pc", "smart", "lime", "a"], ["pc", "common", "bone", "1"],
+    ["smart", "gpt", "lime", "a"], ["smart", "claude", "lime", "a"], ["smart", "gemini", "lime", "a"],
+    ["smart", "rest", "lime", "0"], ["common", "rest", "bone", "1"],
+  ];
+  const node = n => route.querySelector('[data-n="' + n + '"]');
+  let groups = [], started = reduce || !("IntersectionObserver" in window), touched = false;
+
+  function paint() {
+    if (!started) return;
+    const on = sec.dataset.on === "1";
+    groups.forEach(g => g.classList.toggle("on", g.dataset.when === "a" || g.dataset.when === (on ? "1" : "0")));
+  }
+
+  function draw() {
+    const box = route.getBoundingClientRect();
+    if (!box.width) return;
+    svg.setAttribute("viewBox", `0 0 ${box.width} ${box.height}`);
+    svg.textContent = "";
+    const paths = edges.map(([a, b]) => {
+      const ra = node(a).getBoundingClientRect(), rb = node(b).getBoundingClientRect();
+      const x1 = ra.left + ra.width / 2 - box.left, y1 = ra.bottom - box.top;
+      const x2 = rb.left + rb.width / 2 - box.left, y2 = rb.top - box.top, ym = (y1 + y2) / 2;
+      return `M${x1.toFixed(1)} ${y1.toFixed(1)}V${ym.toFixed(1)}H${x2.toFixed(1)}V${y2.toFixed(1)}`;
+    });
+    const make = (d, cls) => {
+      const p = document.createElementNS(NS, "path");
+      p.setAttribute("d", d); p.setAttribute("class", cls);
+      return p;
+    };
+    // Сначала все серые подложки, сверху цветные линии: серая не перекроет общий участок
+    paths.forEach(d => svg.appendChild(make(d, "base")));
+    groups = edges.map(([, , color, when], i) => {
+      const g = document.createElementNS(NS, "g");
+      g.dataset.when = when;
+      const lit = make(paths[i], "lit " + color);
+      lit.setAttribute("pathLength", "1");
+      g.append(lit, make(paths[i], "dots " + color));
+      svg.appendChild(g);
+      return g;
+    });
+    paint();
+  }
+
+  function show(on) {
+    sec.dataset.on = on ? "1" : "0";
+    buttons.forEach(b => b.setAttribute("aria-pressed", String(b.dataset.v === (on ? "1" : "0"))));
+    note.textContent = on ? note.dataset.on : note.dataset.off;
+    paint();
+  }
+
+  buttons.forEach(b => b.addEventListener("click", () => { touched = true; started = true; show(b.dataset.v === "1"); }));
+  if ("ResizeObserver" in window) new ResizeObserver(draw).observe(route);
+  else { addEventListener("resize", draw); draw(); }
+
+  // Первый показ: линии прорисовываются, потом переключатель сам щелкает «Выкл → Вкл»
+  if (!started) {
+    const io = new IntersectionObserver(entries => {
+      if (!entries.some(e => e.isIntersecting)) return;
+      io.disconnect();
+      started = true;
+      if (touched) return;
+      show(false);
+      setTimeout(() => { if (!touched) show(true); }, 1600);
+    }, { threshold: .45 });
+    io.observe(route);
+  }
 })();
 </script>
 </body>
