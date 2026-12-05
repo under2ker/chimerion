@@ -46,9 +46,9 @@ internal sealed class TrayRenderer : ToolStripProfessionalRenderer
         if (!(e.Item.Selected || (e.Item is ToolStripMenuItem { DropDown.Visible: true })) || !e.Item.Enabled) return;
         // Подсветка как у пункта меню в окне: скругленный прямоугольник с отступом от краев
         // Симметрично: отступ 6 слева и справа, 2 сверху и снизу, текст по центру внутри
-        var r = new Rectangle(6, 2, e.Item.Width - 12, e.Item.Height - 4);
+        var r = new Rectangle(TrayScale.Px(6), TrayScale.Px(2), e.Item.Width - TrayScale.Px(12), e.Item.Height - TrayScale.Px(4));
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        using var path = RoundRect(r, 5);
+        using var path = RoundRect(r, TrayScale.Px(5));
         using var b = new SolidBrush(Hover);
         e.Graphics.FillPath(b, path);
     }
@@ -62,7 +62,7 @@ internal sealed class TrayRenderer : ToolStripProfessionalRenderer
         var hasIcon = kind != null && (kind.StartsWith("dot") || Dnex.Controls.Icon.Outline.ContainsKey(kind));
         if (hasIcon) DrawIcon(e, kind!);
         var left = (hasIcon ? TrayLayout.TextX : TrayLayout.IconX) - e.Item.Bounds.X; // Bounds.X: пункт и надпись WinForms ставит с разным отступом
-        var right = e.Item is ToolStripMenuItem { HasDropDownItems: true } ? 30 : 14;
+        var right = TrayScale.Px(e.Item is ToolStripMenuItem { HasDropDownItems: true } ? 30 : 14);
         // Текст по центру строки: высота пунктов задана явно, а WinForms ставил текст к верху, и подсветка
         // выглядела сдвинутой относительно надписи. NoPadding: без своего отступа слева, чтобы текст начинался ровно в колонке
         e.TextFormat = (e.TextFormat & ~(TextFormatFlags.Top | TextFormatFlags.Bottom | TextFormatFlags.HorizontalCenter | TextFormatFlags.Right | TextFormatFlags.LeftAndRightPadding))
@@ -70,7 +70,7 @@ internal sealed class TrayRenderer : ToolStripProfessionalRenderer
         e.TextRectangle = new Rectangle(left, 0, Math.Max(10, e.Item.Width - left - right), e.Item.Height);
         base.OnRenderItemText(e);
         // Стрелка подменю у правого края: при заданной ширине пункта WinForms место под нее не оставляет
-        if (e.Item is ToolStripMenuItem { HasDropDownItems: true } mi) DrawChevron(e.Graphics, mi.Width - 18, mi.Height / 2f);
+        if (e.Item is ToolStripMenuItem { HasDropDownItems: true } mi) DrawChevron(e.Graphics, mi.Width - TrayScale.Px(18), mi.Height / 2f);
     }
 
     /// <summary>
@@ -91,7 +91,7 @@ internal sealed class TrayRenderer : ToolStripProfessionalRenderer
         {
             // Точка статуса соединения: круг 8 px посередине колонки значков
             using var b = new SolidBrush(color);
-            e.Graphics.FillEllipse(b, x + 4, y + 4, 8, 8);
+            e.Graphics.FillEllipse(b, x + TrayScale.Px(4), y + TrayScale.Px(4), TrayScale.Px(8), TrayScale.Px(8));
         }
         else if (TrayIcons.Get(kind, color) is { } bmp)
             e.Graphics.DrawImage(bmp, x, y, TrayIcons.Size, TrayIcons.Size);
@@ -100,15 +100,16 @@ internal sealed class TrayRenderer : ToolStripProfessionalRenderer
     private static void DrawChevron(Graphics g, float cx, float cy)
     {
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        using var p = new Pen(Muted, 1.6f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
-        g.DrawLines(p, new[] { new PointF(cx - 2, cy - 4), new PointF(cx + 2, cy), new PointF(cx - 2, cy + 4) });
+        var k = TrayScale.F;
+        using var p = new Pen(Muted, 1.6f * k) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+        g.DrawLines(p, new[] { new PointF(cx - 2 * k, cy - 4 * k), new PointF(cx + 2 * k, cy), new PointF(cx - 2 * k, cy + 4 * k) });
     }
 
     protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
     {
         var y = e.Item.Height / 2;
         using var p = new Pen(Line);
-        e.Graphics.DrawLine(p, 10, y, e.Item.Width - 10, y);
+        e.Graphics.DrawLine(p, TrayScale.Px(10), y, e.Item.Width - TrayScale.Px(10), y);
     }
 
     /// <summary>Стандартную стрелку не рисуем: своя, тонкий уголок как chevron в меню окон (OnRenderItemText).</summary>
@@ -170,14 +171,14 @@ internal sealed class TrayPingStrip : Control
     private long? _ms;
     private string _text = "Пинг: —";
     private static Color TextColor => Palette.Get("Text");
-    private static readonly int[] Heights = { 5, 8, 11, 14 }; // целые пиксели, как в PingBars
+    private static readonly int[] Heights = new[] { 5, 8, 11, 14 }.Select(TrayScale.Px).ToArray(); // целые пиксели, как в PingBars
 
     public TrayPingStrip()
     {
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
         BackColor = Palette.Get("MenuBg");
         Font = new Font("Segoe UI", 9.5f);
-        Size = new Size(TrayWidth.Inner, 28);
+        Size = new Size(TrayWidth.Inner, TrayScale.Px(28));
     }
 
     public void SetPing(long? ms, string text)
@@ -197,8 +198,8 @@ internal sealed class TrayPingStrip : Control
         var wpf = ((System.Windows.Media.SolidColorBrush)brush).Color;
         var color = Color.FromArgb(wpf.A, wpf.R, wpf.G, wpf.B);
         var off = Palette.Get("ScrollThumb");
-        var bottom = ClientSize.Height / 2 + 7;
-        const int barWidth = 3, gap = 1; // четыре столбика 15 px: помещаются в колонку значков (16 px)
+        var bottom = ClientSize.Height / 2 + TrayScale.Px(7);
+        int barWidth = TrayScale.Px(3), gap = TrayScale.Px(1); // четыре столбика 15 px: помещаются в колонку значков (16 px)
         int x = TrayLayout.IconX - Left; // Left: полосу WinForms ставит правее края меню, считаем от края меню
         for (var i = 0; i < Heights.Length; i++)
         {
@@ -234,7 +235,7 @@ internal sealed class TrayServiceStrip : Control
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
         BackColor = Palette.Get("MenuBg");
         Font = new Font("Segoe UI", 9f);
-        Size = new Size(TrayWidth.Inner, 28);
+        Size = new Size(TrayWidth.Inner, TrayScale.Px(28));
     }
 
     public void SetState(string name, int state)
@@ -253,15 +254,15 @@ internal sealed class TrayServiceStrip : Control
         if (Names.Count == 0) return;
 
         // Первая точка стоит по центру колонки значков (как значки пунктов ниже), остальные делят строку поровну
-        var start = TrayLayout.IconX + 4 - Left;
-        var cell = (ClientSize.Width - start - 6) / (float)Names.Count;
+        var start = TrayLayout.IconX + TrayScale.Px(4) - Left;
+        var cell = (ClientSize.Width - start - TrayScale.Px(6)) / (float)Names.Count;
         var cy = ClientSize.Height / 2f;
         for (var i = 0; i < Names.Count; i++)
         {
             var x = start + i * cell;
             var dot = _state[i] switch { 1 => OkColor, 2 => BadColor, _ => UnknownColor };
-            using (var br = new SolidBrush(dot)) g.FillEllipse(br, x, cy - 4, 8, 8);
-            TextRenderer.DrawText(g, Names[i], Font, new Rectangle((int)x + 12, 0, (int)cell - 14, ClientSize.Height), TextColor,
+            using (var br = new SolidBrush(dot)) g.FillEllipse(br, x, cy - TrayScale.Px(4), TrayScale.Px(8), TrayScale.Px(8));
+            TextRenderer.DrawText(g, Names[i], Font, new Rectangle((int)x + TrayScale.Px(12), 0, (int)cell - TrayScale.Px(14), ClientSize.Height), TextColor,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
         }
     }
@@ -273,14 +274,42 @@ internal sealed class TrayServiceStrip : Control
 /// </summary>
 internal static class TrayLayout
 {
-    public const int IconX = 14;
-    public const int TextX = IconX + TrayIcons.Size + 10;
+    public static readonly int IconX = TrayScale.Px(14);
+    public static readonly int TextX = IconX + TrayIcons.Size + TrayScale.Px(10);
 }
 
 /// <summary>Ширина меню трея: пункты, строки статуса и подменю выравниваются по ней.</summary>
 internal static class TrayWidth
 {
-    public const int Menu = 268;
+    public static readonly int Menu = TrayScale.Px(268);
     /// <summary>Надписи и полосы WinForms ставит с отступом 8 от левого края меню (пункты меню — от края).</summary>
-    public const int Inner = Menu - 8;
+    public static readonly int Inner = Menu - TrayScale.Px(8);
+}
+
+/// <summary>
+/// Масштаб меню трея (аудит UI-14). Шрифты меню заданы в пунктах, и Windows увеличивает их вместе с масштабом экрана,
+/// а ширины, отступы и значки были в точках: на 125-150% названия обрезались многоточием. Все размеры меню
+/// умножаются на этот множитель. На 100% он равен 1, и меню точно такое же, как было.
+/// Масштаб системный: по нему Windows считает шрифты в программе, понимающей масштаб мониторов.
+/// </summary>
+internal static class TrayScale
+{
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern uint GetDpiForSystem();
+
+    public static readonly float F = Factor(SystemDpi());
+
+    private static uint SystemDpi()
+    {
+        try { return GetDpiForSystem(); }
+        catch (Exception) { return 96; } // старая Windows без функции: как раньше, 100%
+    }
+
+    /// <summary>Множитель для DPI: 96 → 1, 120 → 1,25, 144 → 1,5. Меньше 96 и мусор — 1.</summary>
+    internal static float Factor(uint dpi) => dpi > 96 && dpi <= 960 ? dpi / 96f : 1f;
+
+    /// <summary>Размер в точках при 100% → в точках экрана сейчас.</summary>
+    public static int Px(int v) => Scale(v, F);
+
+    internal static int Scale(int v, float f) => f == 1f ? v : (int)Math.Round(v * f, MidpointRounding.AwayFromZero);
 }

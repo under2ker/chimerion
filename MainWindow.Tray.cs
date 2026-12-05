@@ -136,10 +136,10 @@ public partial class MainWindow
             ShowCheckMargin = false,
             // Без боковых отступов: пункты меню WinForms ставит от левого края, надписи — с отступом меню.
             // Одинаковая ширина и ноль по бокам выравнивают все строки по одной линии
-            Padding = new System.Windows.Forms.Padding(0, 4, 0, 4),
+            Padding = new System.Windows.Forms.Padding(0, TrayScale.Px(4), 0, TrayScale.Px(4)),
         };
         menu.Opened += (_, _) => TrayMenu.Round(menu);
-        var pad = new System.Windows.Forms.Padding(12, 8, 12, 8);
+        var pad = new System.Windows.Forms.Padding(TrayScale.Px(12), TrayScale.Px(8), TrayScale.Px(12), TrayScale.Px(8));
         // Строки статуса не выделяются при наведении: это надписи, а не пункты.
         _trayStatus = new System.Windows.Forms.ToolStripLabel("Не подключено") { Padding = pad, Tag = "dot-off" };
         menu.Items.Add(_trayStatus);
@@ -178,11 +178,11 @@ public partial class MainWindow
         menu.Items.Add(_trayTg);
         menu.Items.Add(_trayZapret);
         // Режимы в один клик: подменю «Режим»
-        var modes = new System.Windows.Forms.ToolStripMenuItem("Режим") { Padding = new System.Windows.Forms.Padding(12, 8, 12, 8), Tag = "sliders-horizontal" };
+        var modes = new System.Windows.Forms.ToolStripMenuItem("Режим") { Padding = new System.Windows.Forms.Padding(TrayScale.Px(12), TrayScale.Px(8), TrayScale.Px(12), TrayScale.Px(8)), Tag = "sliders-horizontal" };
         modes.DropDown.BackColor = menu.BackColor;
         modes.DropDown.ForeColor = menu.ForeColor;
         modes.DropDown.Renderer = menu.Renderer;
-        modes.DropDown.Padding = new System.Windows.Forms.Padding(0, 4, 0, 4);
+        modes.DropDown.Padding = new System.Windows.Forms.Padding(0, TrayScale.Px(4), 0, TrayScale.Px(4));
         // Подменю без пустого поля под картинки (из-за него текст стоял далеко от края) и в том же виде, что меню
         if (modes.DropDown is System.Windows.Forms.ToolStripDropDownMenu ddm) { ddm.ShowImageMargin = false; ddm.ShowCheckMargin = false; }
         modes.DropDown.Opened += (_, _) => TrayMenu.Round(modes.DropDown);
@@ -198,9 +198,9 @@ public partial class MainWindow
         menu.Items.Add(TrayItem("Выход", ExitFromTray, "log-out"));
         // Ширина пунктов задана явно: раньше пункты выходили шире меню (291 против 264) и стрелка подменю обрезалась
         FixWidths(menu.Items, TrayWidth.Menu);
-        FixWidths(modes.DropDownItems, 190);
+        FixWidths(modes.DropDownItems, TrayScale.Px(190));
         menu.Opening += (_, _) => FitMenu(menu, TrayWidth.Menu);
-        modes.DropDown.Opening += (_, _) => FitMenu(modes.DropDown, 190);
+        modes.DropDown.Opening += (_, _) => FitMenu(modes.DropDown, TrayScale.Px(190));
         // Режим скрытия данных: меню трея тоже не попадает в захват экрана
         menu.Opened += (_, _) => PrivacyGuard.MarkHandle(menu.Handle);
         modes.DropDown.Opened += (_, _) => PrivacyGuard.MarkHandle(modes.DropDown.Handle);
@@ -239,13 +239,13 @@ public partial class MainWindow
             if (i is System.Windows.Forms.ToolStripMenuItem)
             {
                 i.AutoSize = false;
-                i.Size = new System.Drawing.Size(width, 34);
+                i.Size = new System.Drawing.Size(width, TrayScale.Px(34));
             }
             else if (i is System.Windows.Forms.ToolStripLabel)
             {
                 i.AutoSize = false;
-                i.Size = new System.Drawing.Size(width - 8, 32);
-                i.Padding = new System.Windows.Forms.Padding(6, 8, 12, 8); // положение текста задает отрисовка (Tray.cs, TrayLayout), от этого отступа оно не зависит
+                i.Size = new System.Drawing.Size(width - TrayScale.Px(8), TrayScale.Px(32));
+                i.Padding = new System.Windows.Forms.Padding(TrayScale.Px(6), TrayScale.Px(8), TrayScale.Px(12), TrayScale.Px(8)); // положение текста задает отрисовка (Tray.cs, TrayLayout), от этого отступа оно не зависит
                 i.TextAlign = System.Drawing.ContentAlignment.MiddleLeft;
             }
         }
@@ -264,7 +264,7 @@ public partial class MainWindow
     /// <summary>Пункт меню трея. icon: название значка из Controls/Icon.cs, рисуется в колонке значков (Tray.cs).</summary>
     private static System.Windows.Forms.ToolStripMenuItem TrayItem(string text, Action onClick, string? icon = null)
     {
-        var item = new System.Windows.Forms.ToolStripMenuItem(text) { Padding = new System.Windows.Forms.Padding(12, 8, 12, 8), Tag = icon };
+        var item = new System.Windows.Forms.ToolStripMenuItem(text) { Padding = new System.Windows.Forms.Padding(TrayScale.Px(12), TrayScale.Px(8), TrayScale.Px(12), TrayScale.Px(8)), Tag = icon };
         item.Click += (_, _) => onClick();
         return item;
     }

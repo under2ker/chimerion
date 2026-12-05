@@ -615,7 +615,7 @@ public sealed class ZapretTool : Tool
     /// <summary>Подготовка к запуску: списки и строка параметров winws. Файлы пишет обычная копия программы, без прав.</summary>
     private async Task<string> PrepareAsync(string strategy, bool games)
     {
-        if (!IsInstalled) throw new ToolException("zapret не установлен");
+        if (!IsInstalled) throw NotInstalled();
         if (!IsStrategyName(strategy)) throw new ToolException($"Некорректное имя стратегии: {strategy}");
         // Аудит T-10: раньше все большие списки обновлялись до запуска, и при медленном GitHub включение висело минуту
         // и больше без отмены. Теперь сразу качаются только списки, которых еще нет совсем (без них обход по ним не
@@ -767,7 +767,7 @@ public sealed class ZapretTool : Tool
         // Кроме YouTube и Discord проверяются ваши сайты из «Сайты для обхода» (не больше восьми)
         var targets = (sites ?? UserDomains()).Select(Dnex.Services.SplitDns.Clean).Where(d => d.Length > 0).Distinct().Take(MaxPickSites).ToList();
         if (!DnsSwitcher.IsAdmin()) throw new ToolException("Для подбора нужны права администратора: перезапустите CHIMERION с ними");
-        if (!IsInstalled) throw new ToolException("zapret не установлен");
+        if (!IsInstalled) throw NotInstalled();
         if (IsRunning() && !State.Enabled)
             throw new ToolException("winws.exe уже запущен другой программой или вручную. Закройте его, чтобы CHIMERION могла проверять стратегии");
         EnsureNoForeignService();
@@ -857,9 +857,32 @@ public sealed class ZapretTool : Tool
             // возвращается. Раньше прежняя папка удалялась до копирования, и сбой оставлял без zapret и без списков
             Directory.CreateDirectory(Path.GetDirectoryName(Dir)!);
             await Task.Run(() => SwapIn(root, Dir, keep), ct);
+            // Антивирус часто удаляет winws.exe и WinDivert сразу после распаковки. Раньше установка считалась удачной,
+            // а запуск писал «zapret не установлен», и каждое нажатие качало zapret заново (обращение 9, 04.12.2026)
+            if (MissingCore(Bin) is { Count: > 0 } missing) throw new ToolException(AntivirusRemoved(missing));
         }
         finally { try { Directory.Delete(temp, recursive: true); } catch (Exception) { } }
     }
+
+    /// <summary>Файлы, без которых обход не запустится: программа winws и драйвер WinDivert.</summary>
+    internal static readonly string[] CoreFiles = { "winws.exe", "WinDivert.dll", "WinDivert64.sys" };
+
+    /// <summary>Каких главных файлов нет в папке bin.</summary>
+    internal static List<string> MissingCore(string bin) =>
+        CoreFiles.Where(f => !File.Exists(Path.Combine(bin, f))).ToList();
+
+    internal static string AntivirusRemoved(IEnumerable<string> missing) =>
+        $"Антивирус удалил файлы zapret ({string.Join(", ", missing)}) сразу после установки. " +
+        $"Добавьте папку {Dir} в исключения антивируса и включите снова";
+
+    /// <summary>
+    /// zapret не запускается, потому что нет winws.exe. Если папка bin есть, а остальные файлы на месте, zapret уже
+    /// ставился, и файл, скорее всего, удалил антивирус: так и пишем. Иначе прежнее «zapret не установлен».
+    /// </summary>
+    private static ToolException NotInstalled() =>
+        Directory.Exists(Bin) && Directory.EnumerateFileSystemEntries(Bin).Any()
+            ? new ToolException(AntivirusRemoved(MissingCore(Bin)))
+            : new ToolException("zapret не установлен");
 
     /// <summary>Ставит папку from на место target. Свои списки (keep) записываются в новую копию заранее.</summary>
     internal static void SwapIn(string from, string target, IReadOnlyDictionary<string, byte[]> keep)

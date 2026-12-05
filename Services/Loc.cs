@@ -285,19 +285,37 @@ public static class Loc
         }
     }
 
-    private static readonly HashSet<(DependencyObject, DependencyProperty)> Watched = new();
+    /// <summary>
+    /// Наблюдатели за текстом элементов (аудит UI-12). Раньше подписка шла через DependencyPropertyDescriptor:
+    /// он держит элемент в общей таблице, пока подписку не снимут, а снималась она только по Unloaded. Фрагменты Run
+    /// и элементы, которые так и не показались, оставались в памяти навсегда. Теперь наблюдатель живет в слабой
+    /// таблице рядом с элементом: элемент не нужен — сборщик убирает и его, и наблюдателя.
+    /// </summary>
+    private static readonly ConditionalWeakTable<DependencyObject, Dictionary<DependencyProperty, TextWatcher>> Watchers = new();
 
-    private static void Prop(DependencyObject d, DependencyProperty dp)
+    /// <summary>Привязка к свойству элемента: WPF хранит связь источника с привязкой слабой ссылкой.</summary>
+    private sealed class TextWatcher : DependencyObject
+    {
+        public static readonly DependencyProperty ValueProperty = DependencyProperty.Register(
+            "Value", typeof(object), typeof(TextWatcher), new PropertyMetadata(null, (o, _) => ((TextWatcher)o).Changed?.Invoke()));
+        public Action? Changed;
+    }
+
+    /// <summary>Есть ли наблюдатель за свойством элемента. Для тестов.</summary>
+    internal static bool IsWatched(DependencyObject d, DependencyProperty dp) =>
+        Watchers.TryGetValue(d, out var map) && map.ContainsKey(dp);
+
+    internal static void Prop(DependencyObject d, DependencyProperty dp)
     {
         Apply(d, dp);
-        if (!En || !Watched.Add((d, dp))) return;
-        // Код поменял текст позже: переводим и его. Подписка снимается, когда элемент уходит с экрана
-        var dpd = DependencyPropertyDescriptor.FromProperty(dp, d.GetType());
-        if (dpd == null) return;
-        EventHandler h = (_, _) => { if (!_setting) Apply(d, dp, changed: true); };
-        dpd.AddValueChanged(d, h);
-        if (d is FrameworkElement fe)
-            fe.Unloaded += (_, _) => { dpd.RemoveValueChanged(d, h); Watched.Remove((d, dp)); };
+        if (!En) return;
+        var map = Watchers.GetOrCreateValue(d);
+        if (map.ContainsKey(dp)) return;
+        // Код поменял текст позже: переводим и его. Наблюдатель остается, пока жив элемент
+        var w = new TextWatcher();
+        BindingOperations.SetBinding(w, TextWatcher.ValueProperty, new Binding { Source = d, Path = new PropertyPath(dp), Mode = BindingMode.OneWay });
+        w.Changed = () => { if (!_setting) Apply(d, dp, changed: true); }; // после привязки: первое значение не событие
+        map[dp] = w;
     }
 
     private static void Apply(DependencyObject d, DependencyProperty dp, bool changed = false)

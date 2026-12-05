@@ -181,6 +181,7 @@
  "winws.exe уже запущен другой программой или вручную. Закройте его, чтобы CHIMERION управляла обходом сама": "winws.exe is already running from another program or manually. Close it so CHIMERION can manage the bypass itself",
  "zapret включен, но не помогает: добавьте сайт в «Свои сайты» или нажмите «Подобрать стратегию»": "zapret is on but does not help: add the site to «Your sites» or press «Pick strategy»",
  "zapret не установлен": "zapret is not installed",
+ "Антивирус удалил файлы zapret ({0}) сразу после установки. Добавьте папку {1} в исключения антивируса и включите снова": "The antivirus removed the zapret files ({0}) right after installation. Add the folder {1} to the antivirus exclusions and turn it on again",
  "zapret обходит блокировку для {0} сайтов из списков и для {1} сетей по адресам (IPSet), в том числе сайтов на Cloudflare и хостингах": "zapret bypasses blocking for {0} sites from the lists and {1} networks by address (IPSet), including sites on Cloudflare and hosting",
  "zapret обходит блокировку для {0} сайтов из списков. Обход по адресам (IPSet) выключен: его можно включить в «Инструментах»": "zapret bypasses blocking for {0} sites from the lists. Bypass by address (IPSet) is off: you can turn it on in «Tools»",
  "zapret применяет обход к этим сайтам и к своему основному списку (YouTube, Discord). Сервисам, которые сами закрылись ": "zapret applies the bypass to these sites and to its main list (YouTube, Discord). Services that closed themselves ",

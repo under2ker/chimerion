@@ -580,14 +580,29 @@ public partial class MainWindow
         Grid_SelectionChanged(this, null!);
     }
 
-    /// <summary>Пинг всех серверов в таблице: тот же DNS-запрос, что и при проверке. Раз в N минут из настроек.</summary>
+    /// <summary>Пинг серверов в таблице: тот же DNS-запрос, что и при проверке. Раз в N минут из настроек.</summary>
     private bool _pinging;
+    private int _pingRound;
     private readonly DispatcherTimer _pingTimer = new() { Interval = TimeSpan.FromMinutes(10) };
+
+    /// <summary>Мертвые и еще не проверенные серверы пингуются в этот раз реже остальных (аудит CR-14).</summary>
+    internal const int RarePingEvery = 6;
+
+    /// <summary>
+    /// Кого пинговать в этот раз (аудит CR-14). Раньше каждый раз пинговался весь список, и на мертвый сервер уходило
+    /// до 7,5 таймаута: при сотнях серверов пинг шел почти без перерыва. Теперь каждый раз — рабочие, частично рабочие,
+    /// избранные (по ним предупреждение «перестал отвечать») и подключенный; остальные — каждый RarePingEvery-й раз,
+    /// начиная с первого, чтобы оживший сервер все равно получил свежий пинг.
+    /// </summary>
+    internal static List<DnsServer> PingTargets(IEnumerable<DnsServer> servers, Guid? activeId, int round) =>
+        servers.Where(s => !s.IsPromo && s.Status != ServerStatus.Checking &&
+                           (s.Status is ServerStatus.Ok or ServerStatus.Partial || s.IsFavorite || s.Id == activeId || round % RarePingEvery == 0))
+               .ToList();
 
     private async Task RefreshPingsAsync()
     {
         if (_pinging) return;
-        var list = _servers.Where(s => !s.IsPromo && s.Status != ServerStatus.Checking).ToList();
+        var list = PingTargets(_servers, DnsSwitcher.GetActive()?.ServerId, _pingRound++);
         if (list.Count == 0) return;
         _pinging = true;
         var checker = new ServerChecker(_settings);

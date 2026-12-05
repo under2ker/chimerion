@@ -15,7 +15,7 @@ namespace Dnex;
 /// </summary>
 internal static class TrayIcons
 {
-    public const int Size = 16;
+    public static readonly int Size = TrayScale.Px(16); // аудит UI-14: на 150% значок 24 px, как и шрифт
     private static readonly Dictionary<(string, int), Bitmap> Cache = new();
 
     public static Bitmap? Get(string kind, DColor color)
