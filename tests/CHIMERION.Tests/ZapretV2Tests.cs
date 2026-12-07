@@ -157,6 +157,29 @@ public class ZapretV2Tests
         finally { Directory.Delete(root, true); if (Directory.Exists(copy)) Directory.Delete(copy, true); }
     }
 
+    [Theory]
+    [InlineData("@echo off\r\nset \"LOCAL_VERSION=1.10.4\"\r\n", "1.10.4")]
+    [InlineData("@echo off\nset \"LOCAL_VERSION=2.0.0\"\n:: menu\n", "2.0.0")]
+    [InlineData("set LOCAL_VERSION=1.9\r\n", "1.9")]
+    public void Version_is_read_from_service_bat(string bat, string expected) =>
+        Assert.Equal(Version.Parse(expected), ZapretTool.LocalVersion(bat));
+
+    [Theory]
+    [InlineData("@echo off\r\necho LOCAL_VERSION=1.0\r\n")]   // не присваивание
+    [InlineData("set \"LOCAL_VERSION=latest\"\r\n")]          // не номер
+    [InlineData("")]
+    public void Missing_or_odd_version_line_gives_null(string bat) => Assert.Null(ZapretTool.LocalVersion(bat));
+
+    [Fact]
+    public void Real_service_bat_files_have_a_version()
+    {
+        foreach (var dir in new[] { @"C:\ProgramData\DNEX\zapret", Environment.GetEnvironmentVariable("CHIMERION_ZAPRET2_DIR") ?? "" })
+        {
+            var f = Path.Combine(dir, "service.bat");
+            if (dir.Length > 0 && File.Exists(f)) Assert.NotNull(ZapretTool.LocalVersion(File.ReadAllText(f)));
+        }
+    }
+
     [Fact]
     public void Real_v2_build_strategies_all_parse_and_pass()
     {

@@ -66,7 +66,14 @@ public abstract class Tool
         lock (Gate) { try { if (_states != null) Storage.Save("tools.json", _states); } catch (Exception) { } }
     }
 
-    public Version? InstalledVersion => State.Version is { } v && System.Version.TryParse(v, out var ver) ? ver : null;
+    /// <summary>
+    /// Установленная версия: записанная при установке, а если записи нет (ставила старая версия CHIMERION), то
+    /// узнанная по файлам самой программы, где это возможно (<see cref="DetectVersion"/>).
+    /// </summary>
+    public Version? InstalledVersion => State.Version is { } v && System.Version.TryParse(v, out var ver) ? ver : IsInstalled ? DetectVersion() : null;
+
+    /// <summary>Версия по файлам установленной программы, если она там записана. По умолчанию неизвестна.</summary>
+    protected virtual Version? DetectVersion() => null;
     public bool UpdateAvailable => IsInstalled && Latest != null && InstalledVersion != null && Latest.Version > InstalledVersion;
 
     public abstract bool IsInstalled { get; }

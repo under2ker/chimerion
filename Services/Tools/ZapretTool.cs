@@ -56,6 +56,34 @@ public sealed class ZapretTool : Tool
     internal static readonly string[] ProcessNames = { "winws", "winws2" };
 
     public override bool IsInstalled => File.Exists(Path.Combine(Bin, ExeIn(Bin)));
+
+    /// <summary>
+    /// Версия сборки из service.bat (строка set "LOCAL_VERSION=1.10.4"): старые версии CHIMERION не записывали номер
+    /// при установке, и окно писало просто «Установлено». Файл перечитывается только после изменения.
+    /// </summary>
+    protected override Version? DetectVersion()
+    {
+        var path = Path.Combine(Dir, "service.bat");
+        try
+        {
+            if (!File.Exists(path)) return null;
+            var key = $"{path}|{new FileInfo(path).Length}:{File.GetLastWriteTimeUtc(path).Ticks}";
+            if (_versionCache is { } c && c.Key == key) return c.Version;
+            var v = LocalVersion(File.ReadAllText(path));
+            _versionCache = (key, v);
+            return v;
+        }
+        catch (Exception) { return null; }
+    }
+
+    private static (string Key, Version? Version)? _versionCache;
+
+    /// <summary>Номер из строки set "LOCAL_VERSION=…" в service.bat сборки Flowseal. Null, если строки нет.</summary>
+    internal static Version? LocalVersion(string serviceBat)
+    {
+        var m = System.Text.RegularExpressions.Regex.Match(serviceBat, @"(?im)^\s*set\s+""?LOCAL_VERSION=([0-9]+(?:\.[0-9]+){1,3})""?\s*$");
+        return m.Success && Version.TryParse(m.Groups[1].Value, out var v) ? v : null;
+    }
     public override bool NeedsAdmin => true;
 
     public override bool IsRunning() => WinwsCount() > 0;
