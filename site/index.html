@@ -218,13 +218,16 @@ h2 { font: 650 clamp(27px, 3.3vw, 42px)/1.1 var(--display); letter-spacing: -.03
 .final { position: relative; overflow: hidden; isolation: isolate; }
 .final .card { position: relative; border-radius: 28px; padding: clamp(36px, 6vw, 72px); background: linear-gradient(135deg, #1C1F17, #16181B 60%);
   border: 1px solid var(--line); box-shadow: var(--edge); overflow: hidden; isolation: isolate;
-  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 32px 48px; align-items: end; }
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 36px; align-items: start; }
 .final .card::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--stripes);
   -webkit-mask-image: linear-gradient(90deg, transparent 30%, #000); mask-image: linear-gradient(90deg, transparent 30%, #000); }
-.final .mark { position: absolute; right: -40px; bottom: -60px; width: 340px; height: 340px; z-index: -1; opacity: .07; }
-.final h2 { margin-bottom: 12px; }
-.final .intro { margin: 0; }
-.final .news { color: var(--lime); white-space: nowrap; }
+.final .mark { position: absolute; right: -30px; bottom: -70px; width: clamp(300px, 36vw, 460px); height: auto; aspect-ratio: 1; z-index: -1; opacity: .07; }
+.final h2 { margin-bottom: 14px; max-width: 13em; font-size: clamp(30px, 4.2vw, 52px); }
+.final .intro { margin: 0; max-width: 44ch; }
+.final .news { display: table; margin-top: 10px; color: var(--lime); }
+.final .actions { align-items: center; }
+.final .actions .go { margin-right: 6px; }
+.final .meta { margin: -16px 0 0; color: var(--fog); font-size: 14px; }
 .risk { margin: 28px auto 0; color: var(--fog); font-size: 14px; max-width: 70ch; text-align: center; }
 
 .foot { padding: 36px 0 52px; color: var(--fog); font-size: 15px; border-top: 1px solid var(--line-soft); }
@@ -758,6 +761,7 @@ h2 { font: 650 clamp(27px, 3.3vw, 42px)/1.1 var(--display); letter-spacing: -.03
         <a class="btn" href="https://github.com/under2ker/chimerion/releases/latest">Релиз на GitHub</a>
         <a class="btn" href="https://t.me/chimeriondns">Канал в Telegram</a>
       </div>
+      <p class="meta">Windows 10 и 11 · работает из папки, без установки · открытый код</p>
       </div>
       <p class="risk">Обход региональных ограничений нарушает условия использования ИИ-сервисов, аккаунт могут заблокировать. Пользуйтесь программой на свой риск.</p>
     </div>
