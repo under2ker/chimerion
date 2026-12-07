@@ -127,6 +127,33 @@ public static class SystemCheck
         return false;
     }
 
+    /// <summary>
+    /// Отвечает ли хоть один обычный DNS: Яндекс, Cloudflare, Google напрямую и Cloudflare через DoH. Сторож спрашивает,
+    /// когда не ответил сервер подключения: если молчат и эти, пропал интернет или провайдер глушит запросы, и сервер
+    /// не виноват. Сеть проверки соединением (NetworkUpAsync) этого не видит: соединение проходит, а ответы глушатся.
+    /// </summary>
+    public static async Task<bool> PublicDnsAnswersAsync(TimeSpan timeout)
+    {
+        using var cts = new CancellationTokenSource(timeout);
+        var tasks = new List<Task<bool>>();
+        foreach (var ip in new[] { "77.88.8.8", "1.1.1.1", "8.8.8.8" })
+            tasks.Add(Answers(() => DnsWire.ResolveUdpAsync(IPAddress.Parse(ip), "ya.ru", timeout, cts.Token)));
+        tasks.Add(Answers(() => DnsWire.ResolveDohAsync("https://1.1.1.1/dns-query", "ya.ru", timeout, cts.Token)));
+        while (tasks.Count > 0)
+        {
+            var done = await Task.WhenAny(tasks);
+            if (await done) { cts.Cancel(); return true; }
+            tasks.Remove(done);
+        }
+        return false;
+
+        static async Task<bool> Answers(Func<Task<(List<IPAddress> Ips, long Ms)>> ask)
+        {
+            try { return (await ask()).Ips.Count > 0; }
+            catch (Exception) { return false; }
+        }
+    }
+
     /// <summary>Все найденные проблемы. dnexAddresses — адреса текущего подключения CHIMERION (их DNS на адаптерах не считаются чужими).</summary>
     public static List<Issue> Run(IReadOnlyCollection<string> dnexAddresses)
     {

@@ -310,6 +310,62 @@ public class MonitorAndRankingTests
     }
 
     [Fact]
+    public async Task Silent_public_dns_means_network_not_server()
+    {
+        // Случай из обращения 07.12: молчит не только свой сервер, но и все остальные. Сервер не виноват и не меняется
+        var m = new ConnectionMonitor();
+        var a = Active();
+        var cur = new List<IPAddress> { Ours };
+        for (int i = 0; i < 5; i++)
+            Assert.Equal(ConnectionMonitor.Verdict.NetworkTrouble,
+                await m.TickAsync(a, true, cur, true, () => Task.FromResult(false), othersAnswer: () => Task.FromResult(false)));
+        Assert.Equal(0, m.Fails);
+        // Обычные DNS отвечают, а сервер молчит: это уже сбой сервера, счет идет как раньше
+        Assert.Equal(ConnectionMonitor.Verdict.Failing, await m.TickAsync(a, true, cur, true, () => Task.FromResult(false), othersAnswer: () => Task.FromResult(true)));
+        Assert.Equal(ConnectionMonitor.Verdict.Failing, await m.TickAsync(a, true, cur, true, () => Task.FromResult(false), othersAnswer: () => Task.FromResult(true)));
+        Assert.Equal(ConnectionMonitor.Verdict.SwitchServer, await m.TickAsync(a, true, cur, true, () => Task.FromResult(false), othersAnswer: () => Task.FromResult(true)));
+    }
+
+    [Fact]
+    public async Task Public_dns_is_asked_only_when_server_is_silent()
+    {
+        var m = new ConnectionMonitor();
+        bool asked = false;
+        Assert.Equal(ConnectionMonitor.Verdict.Ok, await m.TickAsync(Active(), true, new List<IPAddress> { Ours }, true, () => Task.FromResult(true),
+            othersAnswer: () => { asked = true; return Task.FromResult(false); }));
+        Assert.False(asked); // лишних запросов, пока сервер отвечает, нет
+    }
+
+    [Fact]
+    public async Task Recovery_is_reported_once_and_only_after_reported_outage()
+    {
+        var m = new ConnectionMonitor();
+        var a = Active();
+        var cur = new List<IPAddress> { Ours };
+        await m.TickAsync(a, true, cur, true, () => Task.FromResult(true));
+        Assert.False(m.Recovered); // о сбое не сообщали: и «снова работает» не нужно
+        await m.TickAsync(a, true, cur, true, () => Task.FromResult(false), othersAnswer: () => Task.FromResult(false));
+        m.ReportOutage();
+        await m.TickAsync(a, true, cur, true, () => Task.FromResult(true));
+        Assert.True(m.Recovered);
+        await m.TickAsync(a, true, cur, true, () => Task.FromResult(true));
+        Assert.False(m.Recovered); // один раз
+        m.ReportOutage();
+        m.Reset(); // человек сам сменил подключение: старый сбой забыт
+        await m.TickAsync(a, true, cur, true, () => Task.FromResult(true));
+        Assert.False(m.Recovered);
+    }
+
+    [Theory]
+    [InlineData("https://dns.chimerion.dev:8443/abc/dns-query", true)]
+    [InlineData("https://chimerion.dev/dns-query", true)]
+    [InlineData("https://dns.notchimerion.dev/dns-query", false)]
+    [InlineData("https://chimerion.dev.evil.test/dns-query", false)]
+    [InlineData(null, false)]
+    public void Own_chimerion_server_is_recognized(string? doh, bool own) =>
+        Assert.Equal(own, ConnectionMonitor.IsChimerionDns(new DnsServer { Name = "Мой DNS", DohUrl = doh }));
+
+    [Fact]
     public async Task Network_drop_between_failures_resets_counter()
     {
         var m = new ConnectionMonitor();

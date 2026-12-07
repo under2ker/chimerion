@@ -808,6 +808,7 @@ public partial class MainWindow
         if (_busyConn || _dashboardChecking) return;
         DashboardMessage(null);
         if (DnsSwitcher.GetActive() != null) await DisconnectByUserAsync();
+        else if (await ConnectPreferredAsync()) { }
         else
         {
             SelectBest();
@@ -820,6 +821,29 @@ public partial class MainWindow
         if (_disconnectFailed) DashboardMessage("Не удалось восстановить DNS. Подробности в диагностике.", true);
         RefreshDashboard();
     }
+    /// <summary>
+    /// Переключатель на главной сначала пробует сервер, который человек выбирал сам (например, свой CHIMERION DNS), а не
+    /// первый из «Лучших»: иначе после сбоя своего сервера включение предлагало чужой, часто с другой страной. Сервер
+    /// не ответил — сообщаем и идем по-старому, к лучшему из списка. True — подключение этим сервером уже сделано
+    /// (удачно или нет).
+    /// </summary>
+    private async Task<bool> ConnectPreferredAsync()
+    {
+        if (_settings.PreferredServerId is not { } pid || _servers.FirstOrDefault(x => x.Id == pid) is not { } pref || pref.IsPromo || pref.IsJunk)
+            return false;
+        bool answers;
+        using (Loading.Begin(this, $"Проверяю «{DnsServer.Clip(pref.DisplayName)}»…", "Проверяю…", "Сервер, который вы выбирали"))
+            answers = await new ServerChecker(_settings).MeasurePingAsync(pref, CancellationToken.None) != null;
+        if (!answers)
+        {
+            Log($"Включение: «{pref.DisplayName}», выбранный вами, не отвечает. Беру лучший сервер из списка");
+            ShowToast($"«{DnsServer.Clip(pref.DisplayName)}» сейчас не отвечает. Предлагаю лучший сервер из списка", "Warn");
+            return false;
+        }
+        if (!await ConnectToAsync(pref)) DashboardMessage("Не удалось подключиться. Проверьте журнал и диагностику.", true);
+        return true;
+    }
+
     private async Task DashboardProbeAsync()
     {
         if (_dashboardChecking || _busyConn) return;

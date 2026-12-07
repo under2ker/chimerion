@@ -648,14 +648,27 @@ public partial class MainWindow
         bool rulesPresent = !active.UsesNrpt || SplitDns.RulesPresent();
         var vpns = up ? SystemCheck.ActiveVpns() : new List<string>();
         var verdict = await _monitor.TickAsync(active, up, current, rulesPresent,
-            () => ConnectionAnswersAsync(active), vpns.Count > 0, adapters);
+            () => ConnectionAnswersAsync(active), vpns.Count > 0, adapters,
+            () => SystemCheck.PublicDnsAnswersAsync(TimeSpan.FromSeconds(5)));
         // Проверки шли несколько секунд: за это время пользователь мог начать подключение или отключиться.
         // Тогда решение сторожа устарело: чинить чужое действие нельзя, иначе он сообщил бы о ложном сбое
         if (WatchdogStale(active)) return;
         switch (verdict)
         {
             case ConnectionMonitor.Verdict.Ok:
+                if (_monitor.Recovered)
+                    Notify($"«{DnsServer.Clip(active.Name)}» снова отвечает, подключение работает", "Ok",
+                           logLine: $"Сторож: «{active.Name}» снова отвечает", feature: FeatureWatchdog);
                 await TryReturnToPreferredAsync(active);
+                return;
+            case ConnectionMonitor.Verdict.NetworkTrouble:
+                // Молчат и сервер, и обычные DNS: менять сервер бесполезно, а винить его неверно
+                if (_monitor.OutageReported) { Log("Сторож: сеть по-прежнему не пропускает DNS-запросы, жду. Сервер не меняю"); return; }
+                _monitor.ReportOutage();
+                Notify($"Не отвечает ни «{DnsServer.Clip(active.Name)}», ни обычные DNS: похоже, пропал интернет или провайдер ограничил доступ. " +
+                       "Сервер не меняю, он тут ни при чем. Когда связь вернется, сообщу", "Warn",
+                       logLine: $"Сторож: «{active.Name}» и обычные DNS (Яндекс, Cloudflare, Google) не отвечают. Похоже, дело в сети, а не в сервере. Сервер не меняю",
+                       feature: FeatureWatchdog);
                 return;
             case ConnectionMonitor.Verdict.WaitNetwork:
                 if (_monitor.FirstNoNetwork) Log("Сторож: нет сети, жду. Подключение не трогаю");
@@ -746,6 +759,7 @@ public partial class MainWindow
         using var cause = byUser ? null : NetHistory.Because("замена сервера: прежний перестал отвечать");
         if (!byUser && SessionOn)
         {
+            _monitor.ReportOutage();
             ReportSessionDown(active, $"«{DnsServer.Clip(active.Name)}» не отвечает");
             return;
         }
@@ -754,9 +768,16 @@ public partial class MainWindow
             // Сторож зовет сюда каждые три неудачи подряд: без ограничения уведомление повторялось бы каждые 3 минуты
             if (DateTime.Now - _noSwitchNotified < TimeSpan.FromMinutes(30)) return;
             _noSwitchNotified = DateTime.Now;
-            // Смена сервера выключена в настройках: подключение не трогаем, только сообщаем
-            Notify($"«{DnsServer.Clip(active.Name)}» не отвечает. Сервер сам не меняю: это выключено в настройках («Сторож и трей»). Смените сервер вручную, когда будет удобно", "Bad",
-                   logLine: $"Сторож: «{active.Name}» не отвечает, смена сервера выключена в настройках", feature: FeatureWatchdog);
+            _monitor.ReportOutage();
+            // Смена сервера выключена в настройках: подключение не трогаем, только сообщаем. Сюда сторож приходит,
+            // только когда обычные DNS отвечают: интернет есть, молчит именно сервер
+            var name = DnsServer.Clip(active.Name);
+            Notify(ConnectionMonitor.IsChimerionDns(_servers.FirstOrDefault(x => x.Id == active.ServerId))
+                       ? $"Ваш сервер CHIMERION DNS «{name}» не отвечает, хотя остальной интернет работает. Подождите несколько минут, я сообщу, когда он оживет. " +
+                         "Не оживет за 10 минут: нажмите «Сообщить о сбое». Чужой сервер выбирайте только вручную: сервисы могут увидеть другую страну"
+                       : $"«{name}» не отвечает, хотя остальной интернет работает: сбой на сервере или провайдер закрыл к нему доступ. " +
+                         "Сервер сам не меняю: это выключено в «Сторож и трей». Подождите, я сообщу, когда он оживет, или выберите другой сервер вручную",
+                   "Bad", logLine: $"Сторож: «{active.Name}» не отвечает (обычные DNS отвечают), смена сервера выключена в настройках", feature: FeatureWatchdog);
             return;
         }
         HideUndo(); // подключение меняется без пользователя: прежняя отмена больше не про то же состояние

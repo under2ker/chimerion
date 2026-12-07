@@ -33,6 +33,11 @@ public sealed class ConnectionMonitor
         VpnHolds,
         /// <summary>DNS сбрасывают снова и снова: другая программа меняет его следом за сторожем. Сторож перестает спорить.</summary>
         Conflict,
+        /// <summary>
+        /// Сервер не ответил, и обычные DNS (Яндекс, Cloudflare, Google) тоже молчат: пропал интернет или провайдер
+        /// глушит запросы. Сервер не виноват: неудачей это не считается, сервер не меняется.
+        /// </summary>
+        NetworkTrouble,
     }
 
     /// <summary>Неудачи подряд на текущий момент.</summary>
@@ -57,7 +62,15 @@ public sealed class ConnectionMonitor
     private bool _vpnHolding;
 
     /// <summary>Новый такт после смены подключения. Счетчик возвратов DNS не обнуляется: возврат сам меняет подключение.</summary>
-    public void Reset() { Fails = 0; NoNetworkReported = false; FirstNoNetwork = false; _vpnHolding = false; FirstVpnHold = false; }
+    public void Reset() { Fails = 0; NoNetworkReported = false; FirstNoNetwork = false; _vpnHolding = false; FirstVpnHold = false; OutageReported = false; Recovered = false; }
+
+    /// <summary>Человеку уже сообщили, что сервер или сеть не отвечают: когда все наладится, сообщим и об этом.</summary>
+    public bool OutageReported { get; private set; }
+
+    /// <summary>True на первом такте Ok после сбоя, о котором сообщили человеку: пора сказать «снова работает».</summary>
+    public bool Recovered { get; private set; }
+
+    public void ReportOutage() => OutageReported = true;
 
     /// <summary>Пользователь подключился сам: прежние возвраты DNS больше не считаются спором.</summary>
     public void ForgetRestores() => _restores.Clear();
@@ -108,8 +121,10 @@ public sealed class ConnectionMonitor
     /// Один такт сторожа. dnsWorks вызывается, только если сеть есть и DNS на месте: это сетевой запрос.
     /// </summary>
     public async Task<Verdict> TickAsync(DnsSwitcher.ActiveConnection active, bool networkUp, IReadOnlyCollection<IPAddress> current,
-                                         bool rulesPresent, Func<Task<bool>> dnsWorks, bool vpnActive = false, IReadOnlyCollection<IReadOnlyCollection<IPAddress>>? adapters = null)
+                                         bool rulesPresent, Func<Task<bool>> dnsWorks, bool vpnActive = false, IReadOnlyCollection<IReadOnlyCollection<IPAddress>>? adapters = null,
+                                         Func<Task<bool>>? othersAnswer = null)
     {
+        Recovered = false;
         if (!networkUp)
         {
             FirstNoNetwork = !NoNetworkReported;
@@ -139,7 +154,15 @@ public sealed class ConnectionMonitor
             _restores.Add(now);
             return Verdict.Restore;
         }
-        if (works) { Fails = 0; return Verdict.Ok; }
+        if (works)
+        {
+            Fails = 0;
+            Recovered = OutageReported;
+            OutageReported = false;
+            return Verdict.Ok;
+        }
+        // Молчит не только сервер, но и обычные DNS: виновата сеть, а не сервер. Менять его бесполезно
+        if (othersAnswer != null && !await othersAnswer()) return Verdict.NetworkTrouble;
         if (++Fails < FailsBeforeSwitch) return Verdict.Failing;
         Fails = 0;
         return Verdict.SwitchServer;
@@ -181,6 +204,11 @@ public sealed class ConnectionMonitor
         return known.Count > 0 && known.All(kv => backup.EgressBy.TryGetValue(kv.Key, out var e) && e.FreshAt(t)
                                                    && string.Equals(e.Country, kv.Value.Country, StringComparison.OrdinalIgnoreCase));
     }
+
+    /// <summary>Личный сервер платного CHIMERION DNS (адрес на chimerion.dev): при его сбое человеку нужен свой совет.</summary>
+    public static bool IsChimerionDns(DnsServer? s) =>
+        Uri.TryCreate(s?.DohUrl, UriKind.Absolute, out var u)
+        && (u.Host.Equals("chimerion.dev", StringComparison.OrdinalIgnoreCase) || u.Host.EndsWith(".chimerion.dev", StringComparison.OrdinalIgnoreCase));
 
     private static int Stability(DnsServer s) => s.AllStability ?? (s.ChecksTotal == 0 ? 0 : s.ChecksOk * 100 / s.ChecksTotal);
 
