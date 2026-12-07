@@ -34,18 +34,43 @@ public sealed class ZapretTool : Tool
     private static string Bin => Path.Combine(Dir, "bin") + Path.DirectorySeparatorChar;
     internal static string BinDir => Bin;
     private static string Lists => Path.Combine(Dir, "lists") + Path.DirectorySeparatorChar;
+    /// <summary>Скрипты Lua сборки 2.x (папка lua рядом с bin). У сборок 1.x ее нет.</summary>
+    private static string Lua => Path.Combine(Dir, "lua") + Path.DirectorySeparatorChar;
+    internal static string LuaDir => Lua;
 
-    public override bool IsInstalled => File.Exists(Path.Combine(Bin, "winws.exe"));
+    /// <summary>
+    /// Программа обхода в папке bin: с версии 2.0.0 (03.12.2026) сборка перешла на ядро zapret2, и вместо winws.exe
+    /// в ней winws2.exe со скриптами Lua. Если winws2.exe нет, но есть папка lua рядом, это тоже сборка 2.x
+    /// (антивирус мог удалить сам exe), и ждем winws2.exe.
+    /// </summary>
+    internal static string ExeIn(string bin)
+    {
+        if (File.Exists(Path.Combine(bin, Winws2))) return Winws2;
+        if (File.Exists(Path.Combine(bin, Winws1))) return Winws1;
+        var parent = Path.GetDirectoryName(bin.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        return parent != null && Directory.Exists(Path.Combine(parent, "lua")) ? Winws2 : Winws1;
+    }
+    internal const string Winws1 = "winws.exe";
+    internal const string Winws2 = "winws2.exe";
+    /// <summary>Имена процесса обхода обеих сборок: winws (1.x) и winws2 (2.x).</summary>
+    internal static readonly string[] ProcessNames = { "winws", "winws2" };
+
+    public override bool IsInstalled => File.Exists(Path.Combine(Bin, ExeIn(Bin)));
     public override bool NeedsAdmin => true;
 
     public override bool IsRunning() => WinwsCount() > 0;
 
-    /// <summary>Сколько копий winws.exe запущено. Больше одной — две копии обхода мешают друг другу.</summary>
+    /// <summary>Сколько копий winws.exe и winws2.exe запущено. Больше одной — две копии обхода мешают друг другу.</summary>
     public static int WinwsCount()
     {
-        var list = Process.GetProcessesByName("winws");
-        foreach (var p in list) p.Dispose();
-        return list.Length;
+        int n = 0;
+        foreach (var name in ProcessNames)
+        {
+            var list = Process.GetProcessesByName(name);
+            foreach (var p in list) p.Dispose();
+            n += list.Length;
+        }
+        return n;
     }
 
     /// <summary>
@@ -91,26 +116,44 @@ public sealed class ZapretTool : Tool
     }
 
     /// <summary>
-    /// Параметры winws.exe из bat-файла стратегии: строки с «^» в конце склеиваются, берется все после
-    /// "%BIN%winws.exe", переменные заменяются путями. Null, если строки запуска в файле нет.
+    /// Параметры winws из bat-файла стратегии: строки с «^» в конце склеиваются (в сборке 2.x между частями бывают
+    /// пустые строки, cmd их пропускает), берется все после "%BIN%winws.exe" или "%BIN%winws2.exe", переменные
+    /// заменяются путями. lua — папка скриптов сборки 2.x (по умолчанию lua рядом с bin). Null, если строки запуска нет.
     /// </summary>
-    public static string? ParseArgs(string bat, string bin, string lists, bool games)
+    public static string? ParseArgs(string bat, string bin, string lists, bool games, string? lua = null)
     {
-        var text = bat.Replace("\r\n", "\n").Replace("^\n", " ");
-        const string marker = "\"%BIN%winws.exe\"";
-        var line = text.Split('\n').FirstOrDefault(l => l.Contains(marker, StringComparison.OrdinalIgnoreCase));
-        if (line == null) return null;
+        var text = System.Text.RegularExpressions.Regex.Replace(bat.Replace("\r\n", "\n"), @"\^\n(?:[ \t]*\n)*", " ");
+        string? line = null, marker = null;
+        foreach (var l in text.Split('\n'))
+        {
+            marker = new[] { "\"%BIN%winws.exe\"", "\"%BIN%winws2.exe\"" }.FirstOrDefault(m => l.Contains(m, StringComparison.OrdinalIgnoreCase));
+            if (marker != null) { line = l; break; }
+        }
+        if (line == null || marker == null) return null;
         var args = line[(line.IndexOf(marker, StringComparison.OrdinalIgnoreCase) + marker.Length)..].Trim();
         args = UnescapeCmd(args);
         var range = games ? GamesOn : GamesOff;
-        return args.Replace("%BIN%", bin, StringComparison.OrdinalIgnoreCase)
+        lua ??= Path.Combine(Path.GetDirectoryName(bin.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)) ?? bin, "lua") + Path.DirectorySeparatorChar;
+        return args.Replace("%YoutubeWSOptions%", YoutubeWsOptions, StringComparison.OrdinalIgnoreCase)
+                   .Replace("%YoutubeWSProfile%", YoutubeWsProfile, StringComparison.OrdinalIgnoreCase)
+                   .Replace("%BIN%", bin, StringComparison.OrdinalIgnoreCase)
                    .Replace("%LISTS%", lists, StringComparison.OrdinalIgnoreCase)
+                   .Replace("%LUA%", lua, StringComparison.OrdinalIgnoreCase)
                    .Replace("%GameFilterTCP%", range, StringComparison.OrdinalIgnoreCase)
                    .Replace("%GameFilterUDP%", range, StringComparison.OrdinalIgnoreCase)
                    .Replace("%GameFilter%", range, StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>Ключи winws из стратегий сборки zapret (general*.bat). Других задание с правами не запускает: среди
+    /// <summary>
+    /// Режим «YouTube WS» сборки 2.x так, как его по умолчанию ставит service.bat (ws-disorder): отдельный профиль для
+    /// загрузки видео с googlevideo. service.bat пишет файлы Lua путем «..\lua\» от bin, здесь та же папка через %LUA%.
+    /// </summary>
+    private const string YoutubeWsOptions = "--wf-tcp-empty=1 --ipcache-hostname=1 --lua-init=@\"%LUA%wssize-compensate.lua\" --lua-init=@\"%LUA%wssize-retry.lua\"";
+    private const string YoutubeWsProfile = "--name=GooglevideoWS --filter-tcp=443 --hostlist-domains=googlevideo.com --payload=all --in-range=-s1 " +
+        "--lua-desync=wssize_first_retry --lua-desync=wssize_compensate --in-range=x --lua-desync=wssize:wsize=1:scale=1 " +
+        "--payload=tls_client_hello --lua-desync=multidisorder:pos=1,midsld-1:ip_id=zero --new";
+
+    /// <summary>Ключи winws и winws2 из стратегий сборки zapret (general*.bat). Других задание с правами не запускает: среди
     /// остальных ключей есть запись файлов (--debug=@файл, --wf-save, --pidfile) и чтение ключей из файла (@файл).</summary>
     internal static readonly HashSet<string> AllowedWinwsOptions = new(StringComparer.Ordinal)
     {
@@ -121,18 +164,34 @@ public sealed class ZapretTool : Tool
         "--dpi-desync-fake-tls", "--dpi-desync-fake-tls-mod", "--dpi-desync-fake-http", "--dpi-desync-fake-quic",
         "--dpi-desync-fake-unknown", "--dpi-desync-fake-unknown-udp", "--dpi-desync-fake-discord", "--dpi-desync-fake-stun",
         "--dpi-desync-hostfakesplit-mod", "--dpi-desync-fakedsplit-pattern",
+        // winws2 (сборка 2.x)
+        "--wf-tcp-out", "--wf-udp-out", "--wf-tcp-empty", "--name", "--template", "--import", "--payload", "--in-range", "--out-range",
+        "--blob", "--ipcache-lifetime", "--ipcache-hostname", "--lua-init", "--lua-desync",
+    };
+
+    /// <summary>
+    /// Код Lua прямо в строке запуска (--lua-init без «@»). Он выполняется с правами администратора, а файл стратегии
+    /// может переписать любой процесс, поэтому принимаются только строки из настоящих стратегий сборки.
+    /// </summary>
+    internal static readonly HashSet<string> AllowedInlineLua = new(StringComparer.Ordinal)
+    {
+        "zero256=string.rep(string.char(0),256)",
     };
 
     /// <summary>
     /// Можно ли запустить winws с правами администратора с этими параметрами: каждый ключ из <see cref="AllowedWinwsOptions"/>,
     /// ничего не читается из файла ключей («@»), а пути к файлам только внутри защищенной копии bin и папки списков.
+    /// Для winws2 еще: скрипты Lua (--lua-init=@файл) только из защищенной папки lua, код Lua в строке только из
+    /// <see cref="AllowedInlineLua"/>, а --lua-desync вызывает только функции, объявленные в этих скриптах.
     /// </summary>
-    internal static bool SafeArgs(string args, string bin, string lists)
+    internal static bool SafeArgs(string args, string bin, string lists, string? lua = null)
     {
         if (string.IsNullOrWhiteSpace(args)) return false;
         string Full(string p) { try { return Path.GetFullPath(p); } catch (Exception) { return ""; } }
-        var roots = new[] { Full(bin), Full(lists) }.Where(r => r.Length > 0)
-            .Select(r => r.EndsWith(Path.DirectorySeparatorChar) ? r : r + Path.DirectorySeparatorChar).ToArray();
+        static string Slash(string r) => r.EndsWith(Path.DirectorySeparatorChar) ? r : r + Path.DirectorySeparatorChar;
+        var roots = new[] { Full(bin), Full(lists) }.Where(r => r.Length > 0).Select(Slash).ToArray();
+        var luaRoot = lua != null && Full(lua) is { Length: > 0 } lr ? Slash(lr) : null;
+        HashSet<string>? functions = null;
         foreach (var token in SplitArgs(args))
         {
             if (!token.StartsWith("--", StringComparison.Ordinal)) return false;
@@ -141,6 +200,27 @@ public sealed class ZapretTool : Tool
             if (!AllowedWinwsOptions.Contains(name)) return false;
             if (eq < 0) continue;
             var value = token[(eq + 1)..];
+            if (name == "--lua-init")
+            {
+                if (!value.StartsWith('@')) { if (!AllowedInlineLua.Contains(value)) return false; continue; }
+                var script = Full(value[1..]);
+                if (luaRoot == null || script.Length == 0 || !script.StartsWith(luaRoot, StringComparison.OrdinalIgnoreCase)
+                    || !script.EndsWith(".lua", StringComparison.OrdinalIgnoreCase)) return false;
+                continue;
+            }
+            if (name is "--lua-desync" or "--blob")
+            {
+                // Синтаксис «имя:параметры»: двоеточие здесь не путь, но ни путей, ни чтения файлов быть не должно
+                if (value.IndexOfAny(new[] { '\\', '/', '@' }) >= 0) return false;
+                if (name == "--lua-desync")
+                {
+                    if (luaRoot == null) return false;
+                    functions ??= LuaFunctions(luaRoot);
+                    var colon = value.IndexOf(':');
+                    if (!functions.Contains(colon < 0 ? value : value[..colon])) return false;
+                }
+                continue;
+            }
             if (value.StartsWith('@')) return false;
             if (value.IndexOfAny(new[] { '\\', '/', ':' }) < 0) continue;
             // Значение с путем: целиком файл внутри разрешенных папок (без «..» и чужих дисков)
@@ -148,6 +228,20 @@ public sealed class ZapretTool : Tool
             if (full.Length == 0 || !roots.Any(r => full.StartsWith(r, StringComparison.OrdinalIgnoreCase))) return false;
         }
         return true;
+    }
+
+    /// <summary>Имена функций, объявленных в скриптах папки lua («function имя(»): только их можно звать из --lua-desync.</summary>
+    internal static HashSet<string> LuaFunctions(string luaDir)
+    {
+        var set = new HashSet<string>(StringComparer.Ordinal);
+        try
+        {
+            foreach (var f in Directory.GetFiles(luaDir, "*.lua"))
+                foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(f), @"(?m)^[ \t]*function[ \t]+([A-Za-z_][A-Za-z0-9_]*)[ \t]*\("))
+                    set.Add(m.Groups[1].Value);
+        }
+        catch (Exception) { }
+        return set;
     }
 
     /// <summary>Строка параметров по словам, как ее делит Windows для программы: пробелы вне кавычек, кавычки снимаются.</summary>
@@ -559,8 +653,9 @@ public sealed class ZapretTool : Tool
         {
             if (verb == "stop")
             {
-                foreach (var p in Process.GetProcessesByName("winws"))
-                    using (p) try { p.Kill(); p.WaitForExit(3000); } catch (Exception) { }
+                foreach (var name in ProcessNames)
+                    foreach (var p in Process.GetProcessesByName(name))
+                        using (p) try { p.Kill(); p.WaitForExit(3000); } catch (Exception) { }
                 using var sc = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "sc.exe"), "stop WinDivert")
                                              { UseShellExecute = false, CreateNoWindow = true });
                 sc?.WaitForExit(5000);
@@ -574,11 +669,13 @@ public sealed class ZapretTool : Tool
             if (!z.IsInstalled || ForeignServiceInstalled()) return 1;
             var strategy = z.SavedStrategy();
             var bin = ZapretTask.HelperBin;
-            var args = ParseArgs(File.ReadAllText(Path.Combine(Dir, strategy)), bin, Lists, z.State.Games);
+            // Скрипты Lua сборки 2.x тоже из защищенной копии: они выполняются внутри winws2 с правами администратора
+            var lua = ZapretTask.HelperLua;
+            var args = ParseArgs(File.ReadAllText(Path.Combine(Dir, strategy)), bin, Lists, z.State.Games, lua);
             // Файл стратегии лежит в ProgramData, туда пишет любой процесс: с правами запускаются только ключи из
             // настоящих стратегий zapret. Незнакомое: отказ, и программа включит обход обычным запуском с вопросом Windows
-            if (args == null || !SafeArgs(args, bin, Lists)) return 1;
-            using var proc = Process.Start(new ProcessStartInfo(Path.Combine(bin, "winws.exe"), args) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Bin });
+            if (args == null || !SafeArgs(args, bin, Lists, lua)) return 1;
+            using var proc = Process.Start(new ProcessStartInfo(Path.Combine(bin, ExeIn(bin)), args) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Bin });
             Thread.Sleep(2000);
             return proc == null || proc.HasExited ? 1 : 0;
         }
@@ -638,19 +735,20 @@ public sealed class ZapretTool : Tool
     /// <summary>Запуск winws.exe: с правами напрямую, без них через запрос Windows.</summary>
     private async Task ExecAsync(string args)
     {
-        var exe = Path.Combine(Bin, "winws.exe");
+        var name = ExeIn(Bin);
+        var exe = Path.Combine(Bin, name);
         var psi = DnsSwitcher.IsAdmin()
             ? new ProcessStartInfo(exe, args) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Bin }
             : new ProcessStartInfo(exe, args) { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden, WorkingDirectory = Bin };
         Process? proc;
         try { proc = Process.Start(psi); }
         catch (Win32Exception e) when (e.NativeErrorCode == 1223) { throw new ToolException("Права администратора не выданы: без них zapret не работает"); }
-        catch (Exception e) { throw new ToolException("Не удалось запустить winws.exe: " + e.Message + ". Возможно, антивирус удалил файлы WinDivert"); }
+        catch (Exception e) { throw new ToolException($"Не удалось запустить {name}: " + e.Message + ". Возможно, антивирус удалил файлы WinDivert"); }
         using (proc)
         {
             await Task.Delay(2000);
             if (proc == null || proc.HasExited)
-                throw new ToolException($"winws.exe сразу завершился (код {proc?.ExitCode}). Частые причины: антивирус удалил WinDivert (добавьте папку {Dir} в исключения), драйвер заблокировала «Целостность памяти» Windows или уже работает другая программа обхода (GoodbyeDPI, другой zapret)");
+                throw new ToolException($"{name} сразу завершился (код {proc?.ExitCode}). Частые причины: антивирус удалил WinDivert (добавьте папку {Dir} в исключения), драйвер заблокировала «Целостность памяти» Windows или уже работает другая программа обхода (GoodbyeDPI, другой zapret)");
         }
     }
 
@@ -812,7 +910,7 @@ public sealed class ZapretTool : Tool
 
     private static void KillWinws()
     {
-        Kill(Process.GetProcessesByName("winws"));
+        foreach (var name in ProcessNames) Kill(Process.GetProcessesByName(name));
     }
 
     public override Task StopAsync() => _winws.RunAsync(StopCoreAsync);
@@ -828,7 +926,7 @@ public sealed class ZapretTool : Tool
         }
         // Драйвер WinDivert тоже останавливаем: иначе при обновлении его файл занят
         await DnsSwitcher.RunPsAsync(
-            "Get-Process winws -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep -Milliseconds 500; " +
+            "Get-Process winws,winws2 -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep -Milliseconds 500; " +
             "& \"$env:SystemRoot\\System32\\sc.exe\" stop WinDivert | Out-Null", elevated: true);
         if (IsRunning()) throw new ToolException("winws.exe не остановился: права администратора не выданы");
     }
@@ -864,12 +962,15 @@ public sealed class ZapretTool : Tool
         finally { try { Directory.Delete(temp, recursive: true); } catch (Exception) { } }
     }
 
-    /// <summary>Файлы, без которых обход не запустится: программа winws и драйвер WinDivert.</summary>
-    internal static readonly string[] CoreFiles = { "winws.exe", "WinDivert.dll", "WinDivert64.sys" };
+    /// <summary>Файлы, без которых обход не запустится: программа winws (в сборке 2.x winws2) и драйвер WinDivert.</summary>
+    internal static readonly string[] CoreFiles = { Winws1, "WinDivert.dll", "WinDivert64.sys" };
 
-    /// <summary>Каких главных файлов нет в папке bin.</summary>
-    internal static List<string> MissingCore(string bin) =>
-        CoreFiles.Where(f => !File.Exists(Path.Combine(bin, f))).ToList();
+    /// <summary>Каких главных файлов нет в папке bin. Для сборки 2.x вместо winws.exe ждем winws2.exe.</summary>
+    internal static List<string> MissingCore(string bin)
+    {
+        var exe = ExeIn(bin);
+        return CoreFiles.Select(f => f == Winws1 ? exe : f).Where(f => !File.Exists(Path.Combine(bin, f))).ToList();
+    }
 
     internal static string AntivirusRemoved(IEnumerable<string> missing) =>
         $"Антивирус удалил файлы zapret ({string.Join(", ", missing)}) сразу после установки. " +

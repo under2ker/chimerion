@@ -28,6 +28,8 @@ public static class ZapretTask
     public static string HelperDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "CHIMERION", "helper");
     public static string HelperExe => Path.Combine(HelperDir, "CHIMERION.exe");
     public static string HelperBin => Path.Combine(HelperDir, "zapret-bin") + Path.DirectorySeparatorChar;
+    /// <summary>Копия скриптов Lua сборки zapret 2.x: winws2 выполняет их с правами администратора.</summary>
+    public static string HelperLua => Path.Combine(HelperDir, "zapret-lua") + Path.DirectorySeparatorChar;
 
     /// <summary>Эта программа запущена из защищенной копии: значит, ее запустило задание.</summary>
     public static bool IsHelperCopy => Environment.ProcessPath is { } p &&
@@ -38,13 +40,16 @@ public static class ZapretTask
     private static volatile Cached? _ready;
 
     /// <summary>
-    /// Оба задания есть, запускают защищенную копию, и копия winws совпадает с установленной (иначе после обновления zapret
-    /// задание запускало бы старую версию). Ответ запоминается на минуту: schtasks медленный, а спрашивают часто.
+    /// Оба задания есть, запускают защищенную копию, и копия winws (в сборке 2.x winws2 и скрипты Lua) совпадает с
+    /// установленной (иначе после обновления zapret задание запускало бы старую версию). Ответ запоминается на минуту:
+    /// schtasks медленный, а спрашивают часто.
     /// </summary>
     public static bool Ready()
     {
         if (_ready is { } r && DateTime.Now - r.At < TimeSpan.FromMinutes(1)) return r.Value;
-        bool value = File.Exists(HelperExe) && SameFile(Path.Combine(HelperBin, "winws.exe"), Path.Combine(ZapretTool.BinDir, "winws.exe"))
+        var exe = ZapretTool.ExeIn(ZapretTool.BinDir);
+        bool value = File.Exists(HelperExe) && SameFile(Path.Combine(HelperBin, exe), Path.Combine(ZapretTool.BinDir, exe))
+                     && SameLua(ZapretTool.LuaDir, HelperLua)
                      && TaskRuns(StartName, HelperExe, "start") && TaskRuns(StopName, HelperExe, "stop");
         _ready = new Cached(DateTime.Now, value);
         return value;
@@ -67,6 +72,25 @@ public static class ZapretTask
             if (!File.Exists(a) || !File.Exists(b)) return false;
             using var sha = System.Security.Cryptography.SHA256.Create();
             return sha.ComputeHash(File.ReadAllBytes(a)).AsSpan().SequenceEqual(sha.ComputeHash(File.ReadAllBytes(b)));
+        }
+        catch (Exception) { return false; }
+    }
+
+    /// <summary>
+    /// Скрипты Lua в защищенной копии те же, что в установленном zapret. У сборки 1.x папки lua нет: копия не нужна.
+    /// Заодно это обновляет и копию самой CHIMERION: копию lua делает только 0.1.210 и новее, поэтому задание, созданное
+    /// старой версией (она не знает winws2), со сборкой 2.x не считается готовым и пересоздается один раз вместе с
+    /// копией программы. Со сборкой 1.x старая копия работает как раньше, лишнего запроса прав нет.
+    /// </summary>
+    internal static bool SameLua(string installed, string copy)
+    {
+        try
+        {
+            if (!Directory.Exists(installed)) return true;
+            if (!Directory.Exists(copy)) return false;
+            static string[] Names(string d) => Directory.GetFiles(d, "*.lua").Select(f => Path.GetFileName(f)!).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToArray();
+            var a = Names(installed);
+            return a.SequenceEqual(Names(copy), StringComparer.OrdinalIgnoreCase) && a.All(n => SameFile(Path.Combine(installed, n), Path.Combine(copy, n)));
         }
         catch (Exception) { return false; }
     }
@@ -133,6 +157,10 @@ public static class ZapretTask
                 copy.Append($"Copy-Item -LiteralPath {Q(f)} -Destination (Join-Path $h {Q(Path.GetFileName(f) == Path.GetFileName(exe) ? "CHIMERION.exe" : Path.GetFileName(f))}) -Force; ");
             copy.Append($"Remove-Item -LiteralPath {Q(HelperBin.TrimEnd(Path.DirectorySeparatorChar))} -Recurse -Force -ErrorAction SilentlyContinue; ");
             copy.Append($"Copy-Item -LiteralPath {Q(ZapretTool.BinDir.TrimEnd(Path.DirectorySeparatorChar))} -Destination {Q(HelperBin.TrimEnd(Path.DirectorySeparatorChar))} -Recurse -Force; ");
+            // Скрипты Lua сборки 2.x: тоже в защищенную папку, у сборки 1.x их нет
+            var lua = ZapretTool.LuaDir.TrimEnd(Path.DirectorySeparatorChar);
+            copy.Append($"Remove-Item -LiteralPath {Q(HelperLua.TrimEnd(Path.DirectorySeparatorChar))} -Recurse -Force -ErrorAction SilentlyContinue; ");
+            copy.Append($"if (Test-Path -LiteralPath {Q(lua)}) {{ Copy-Item -LiteralPath {Q(lua)} -Destination {Q(HelperLua.TrimEnd(Path.DirectorySeparatorChar))} -Recurse -Force }}; ");
             // Пути из папки пользователя: имя с апострофом не должно ломать или менять команду
             return copy +
                    $"[IO.File]::WriteAllBytes({Q(start)}, [Convert]::FromBase64String('{B64(Xml(HelperExe, "start", user))}')); " +

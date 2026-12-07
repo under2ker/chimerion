@@ -123,8 +123,10 @@ public class ZapretArgsSafetyTests
         foreach (var f in files)
             foreach (var games in new[] { false, true })
             {
-                var args = ZapretTool.ParseArgs(File.ReadAllText(f), Bin, Lists, games);
-                Assert.True(args != null && ZapretTool.SafeArgs(args, Bin, Lists), Path.GetFileName(f) + (games ? " (игры)" : ""));
+                // Сборка 2.x: скрипты Lua из установленной папки lua (у 1.x ее нет, и ключей Lua в стратегиях тоже)
+                var lua = Path.Combine(dir, "lua") + Path.DirectorySeparatorChar;
+                var args = ZapretTool.ParseArgs(File.ReadAllText(f), Bin, Lists, games, lua);
+                Assert.True(args != null && ZapretTool.SafeArgs(args, Bin, Lists, lua), Path.GetFileName(f) + (games ? " (игры)" : ""));
             }
     }
 
