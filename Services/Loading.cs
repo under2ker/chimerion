@@ -66,8 +66,8 @@ public static class Loading
     /// <summary>Настройки внешнего вида загрузки: применяются ко всем открытым облачкам сразу.</summary>
     public static void Apply(AppSettings s)
     {
-        Look = StatusCloud.Looks.Contains(s.LoadingStyle) ? s.LoadingStyle : StatusCloud.Main;
-        Motion = StatusCloud.Motions.Contains(s.LoadingMotion) ? s.LoadingMotion : StatusCloud.Wave;
+        Look = StatusCloud.Looks.Contains(s.LoadingStyle) ? s.LoadingStyle : StatusCloud.Progress;
+        Motion = StatusCloud.Motions.Contains(s.LoadingMotion) ? s.LoadingMotion : StatusCloud.Pulse;
         Results = s.LoadingResults;
         if (Application.Current?.Dispatcher is { } d) d.BeginInvoke(() => { foreach (var h in Hosts) h.Value.Reconfigure(); });
     }

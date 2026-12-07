@@ -33,8 +33,8 @@ public class LoadingCloudTests
         Assert.Equal("shine", Loading.Motion);
         Assert.False(Loading.Results);
         Loading.Apply(new AppSettings { LoadingStyle = "чужое", LoadingMotion = "" }); // испорченный файл: варианты по умолчанию
-        Assert.Equal("main", Loading.Look);
-        Assert.Equal("wave", Loading.Motion);
+        Assert.Equal("progress", Loading.Look);
+        Assert.Equal("pulse", Loading.Motion);
         Loading.Apply(new AppSettings());
         Assert.True(Loading.Results);
     }
@@ -284,15 +284,15 @@ public class LoadingCloudTests
                 Assert.Equal(Visibility.Visible, w.PageLoading.Visibility);
                 var tiles = Find<ClickTile>(w.PageLoading).ToList();
                 Assert.Equal(4 + 3, tiles.Count); // четыре вида и три движения
-                tiles[3].Raise(); // «С прогрессом»
+                tiles[0].Raise(); // «Основная»
                 Find<ClickTile>(w.PageLoading).ToList()[6].Raise(); // «Блик»
-                Assert.Equal("main", live.LoadingStyle); // до «Сохранить» настоящие настройки не меняются
+                Assert.Equal("progress", live.LoadingStyle); // до «Сохранить» настоящие настройки не меняются
                 w.UpdateLayout();
                 Snap(w.PageLoading, "loading-settings-tab.png");
                 w.PlayLoadingDemo();
                 typeof(SettingsWindow).GetMethod("Save_Click", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(w, new object[] { w, new RoutedEventArgs() });
                 var disk = Storage.LoadOrCreate("settings.json", () => new AppSettings());
-                Assert.Equal("progress", disk.LoadingStyle);
+                Assert.Equal("main", disk.LoadingStyle);
                 Assert.Equal("shine", disk.LoadingMotion);
             }
             finally { w.Close(); }

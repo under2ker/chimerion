@@ -413,9 +413,11 @@ public partial class SettingsWindow : Window
         TrayMinutesBox.Text = d.TrayCheckMinutes.ToString();
         WatchdogBox.Text = d.WatchdogSeconds.ToString();
         PingBox.Text = d.PingRefreshMinutes.ToString();
-        CloseToTrayBox.IsChecked = CheckUpdatesBox.IsChecked = AutoStartBox.IsChecked = BackupBox.IsChecked = SafetyBox.IsChecked = SiteWatchBox.IsChecked = AllowSwitchBox.IsChecked = true;
+        CloseToTrayBox.IsChecked = CheckUpdatesBox.IsChecked = AutoStartBox.IsChecked = SafetyBox.IsChecked = true;
         _country = null; BuildCountryPicker();
         StartCompactBox.IsChecked = AutoSwitchBox.IsChecked = HotkeysBox.IsChecked = false;
+        // Сторож и трей: по умолчанию выключено все, кроме защиты аккаунтов (решение владельца 07.12.2026), пользователь включает сам
+        BackupBox.IsChecked = SiteWatchBox.IsChecked = AllowSwitchBox.IsChecked = SessionBox.IsChecked = false;
         // Скрытие данных и общая карта — личный выбор: не сбрасываем (выключить стример мод посреди трансляции опасно)
         ErrorText.Foreground = (System.Windows.Media.Brush)FindResource("Muted");
         ErrorText.Text = "Рекомендуемые значения расставлены. Нажмите «Сохранить»";

@@ -61,9 +61,9 @@ public class AppSettings
     /// <summary>Тема оформления: «dark» или «light». Свои цвета светлой темы хранятся в Colors с приставкой «light:».</summary>
     public string Theme { get; set; } = "dark";
     /// <summary>Внешний вид загрузки: вид облачка «main», «compact», «detailed» или «progress» (Services.Loading).</summary>
-    public string LoadingStyle { get; set; } = "main";
+    public string LoadingStyle { get; set; } = "progress";
     /// <summary>Движение знака в облачке: «wave» (волна), «pulse» (импульс), «shine» (блик).</summary>
-    public string LoadingMotion { get; set; } = "wave";
+    public string LoadingMotion { get; set; } = "pulse";
     /// <summary>После действия облачко коротко показывает итог: «Настройки сохранены», «Сервер не ответил».</summary>
     public bool LoadingResults { get; set; } = true;
 
@@ -100,9 +100,9 @@ public class AppSettings
     /// Программа может сама переходить на другой сервер: запасной сервер в Windows, замена умершего сервера сторожем,
     /// автопереключение при падении сервисов. Выключено — сервер меняет только пользователь, а программа сообщает.
     /// </summary>
-    public bool AllowServerSwitch { get; set; } = true;
+    public bool AllowServerSwitch { get; set; }
     /// <summary>Ставить вместе с сервером запасной: если основной перестал отвечать, Windows за секунды переходит на запасной сама.</summary>
-    public bool UseBackupServer { get; set; } = true;
+    public bool UseBackupServer { get; set; }
     /// <summary>
     /// Защищенный сеанс: программа не меняет маршрут сама (ни замены, ни возврата на прежний, ни запасного), а при
     /// сбое сообщает и предлагает замену. Включается в настройках «Сторож и трей» и в меню трея.
@@ -132,7 +132,7 @@ public class AppSettings
     /// <summary>Время последней отметки в счетчике.</summary>
     public DateTime? UsagePingAt { get; set; }
     /// <summary>Следить за сайтами, которыми пользуется человек (SiteWatch): открываются ли и почему нет.</summary>
-    public bool SiteWatch { get; set; } = true;
+    public bool SiteWatch { get; set; }
     /// <summary>Как часто сторож проверяет DNS, пока подключение активно (секунды, 15–600).</summary>
     public int WatchdogSeconds { get; set; } = 60;
 
