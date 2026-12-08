@@ -13,6 +13,8 @@ public sealed class ToolState
     /// в карточке «доступна» остается. Снимается, когда ставится последняя версия.
     /// </summary>
     public bool Held { get; set; }
+    /// <summary>Точный номер выпуска (тег) установленной версии: у zapret бывают 1.9.9a…1.9.9d с одним числом 1.9.9.</summary>
+    public string? Tag { get; set; }
     /// <summary>Включен пользователем: CHIMERION поднимает его при своем запуске.</summary>
     public bool Enabled { get; set; }
     /// <summary>zapret: файл стратегии (general (ALT2).bat).</summary>
@@ -78,7 +80,26 @@ public abstract class Tool
     public Version? InstalledVersion => State.Version is { } v && System.Version.TryParse(v, out var ver) ? ver : IsInstalled ? DetectVersion() : null;
 
     /// <summary>Версия по файлам установленной программы, если она там записана. По умолчанию неизвестна.</summary>
-    protected virtual Version? DetectVersion() => null;
+    protected virtual Version? DetectVersion() => DetectTag() is { } t ? GitHubRelease.ParseTag(t) : null;
+
+    /// <summary>Точный номер выпуска по файлам установленной программы (с буквой, как 1.9.9d). По умолчанию неизвестен.</summary>
+    protected virtual string? DetectTag() => null;
+
+    /// <summary>
+    /// Точный номер установленного выпуска: записанный при установке, иначе по файлам программы, иначе число версии.
+    /// Записанный тег берется, только если он от той же версии, что и записанное число (иначе запись устарела).
+    /// </summary>
+    public string? InstalledTag
+    {
+        get
+        {
+            var v = InstalledVersion;
+            if (v == null) return null;
+            if (State.Tag is { } t && GitHubRelease.ParseTag(t) == v) return t;
+            if (DetectTag() is { } d && GitHubRelease.ParseTag(d) == v) return d;
+            return v.ToString();
+        }
+    }
     public bool UpdateAvailable => IsInstalled && Latest != null && InstalledVersion != null && Latest.Version > InstalledVersion;
 
     public abstract bool IsInstalled { get; }
@@ -128,6 +149,13 @@ public abstract class Tool
         await InstallReleaseAsync(r, progress, ct);
     }
 
+    /// <summary>
+    /// Стабильные выпуски с GitHub, которые можно поставить: есть файл для Windows и контрольная сумма (без нее
+    /// установка не делается, у zapret так у выпусков до 1.8.0). Новые первыми.
+    /// </summary>
+    public async Task<IReadOnlyList<Release>> StableReleasesAsync(CancellationToken ct = default) =>
+        (await GitHubRelease.StableAsync(Repo, ct)).Where(r => PickAsset(r) is { Sha256.Length: 64 }).ToList();
+
     /// <summary>Проверенные разработчиком версии этой программы из подписанного каталога, новые первыми.</summary>
     public async Task<IReadOnlyList<string>> VerifiedTagsAsync(CancellationToken ct = default)
     {
@@ -153,6 +181,7 @@ public abstract class Tool
         try { await PlaceAsync(file, progress, ct); }
         finally { try { File.Delete(file); } catch (Exception) { } }
         State.Version = r.Version.ToString();
+        State.Tag = r.Tag;
         // Старше последней известной — человек выбрал ее сам, не напоминаем при каждом запуске
         State.Held = Latest != null && r.Version < Latest.Version;
         SaveState();

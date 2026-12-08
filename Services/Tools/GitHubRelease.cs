@@ -53,6 +53,49 @@ public static class GitHubRelease
     public static Task<Release> ByTagAsync(string repo, string tag, CancellationToken ct) =>
         FetchAsync(repo, $"https://api.github.com/repos/{repo}/releases/tags/{Uri.EscapeDataString(tag)}", tag, ct);
 
+    /// <summary>
+    /// Стабильные релизы (без черновиков и pre-release), новые первыми: для выбора версии человеком. Релизы с
+    /// непонятным номером пропускаются.
+    /// </summary>
+    public static async Task<IReadOnlyList<Release>> StableAsync(string repo, CancellationToken ct)
+    {
+        var json = await GetJsonAsync($"https://api.github.com/repos/{repo}/releases?per_page=60", null, ct);
+        try { return ParseList(repo, json); }
+        catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException)
+        {
+            throw new ToolException("GitHub ответил не тем: возможно, провайдер подменил страницу. Попробуйте позже");
+        }
+    }
+
+    internal static List<Release> ParseList(string repo, string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        var list = new List<Release>();
+        foreach (var r in doc.RootElement.EnumerateArray())
+        {
+            if (r.TryGetProperty("draft", out var d) && d.ValueKind == JsonValueKind.True) continue;
+            if (r.TryGetProperty("prerelease", out var p) && p.ValueKind == JsonValueKind.True) continue;
+            if (ParseTag(r.GetProperty("tag_name").GetString() ?? "") == null) continue;
+            list.Add(ParseOne(repo, r));
+        }
+        return list.OrderByDescending(x => x.Version).ThenByDescending(x => x.Tag, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    private static async Task<string> GetJsonAsync(string url, string? tag, CancellationToken ct)
+    {
+        HttpResponseMessage resp;
+        try { resp = await Api.GetAsync(url, ct); }
+        catch (Exception) when (!ct.IsCancellationRequested) { throw new ToolException("GitHub не отвечает"); }
+        using (resp)
+        {
+            if ((int)resp.StatusCode is 403 or 429)
+                throw new ToolException("GitHub временно ограничил запросы с вашего адреса. Попробуйте через час");
+            if (tag != null && (int)resp.StatusCode == 404) throw new ToolException($"Версии {tag} нет на GitHub");
+            if (!resp.IsSuccessStatusCode) throw new ToolException($"GitHub ответил {(int)resp.StatusCode}");
+            return await resp.Content.ReadAsStringAsync(ct);
+        }
+    }
+
     private static async Task<Release> FetchAsync(string repo, string url, string? tag, CancellationToken ct)
     {
         HttpResponseMessage resp;
@@ -75,9 +118,13 @@ public static class GitHubRelease
 
     private static Release Parse(string repo, string json)
     {
+        using var doc = JsonDocument.Parse(json);
+        return ParseOne(repo, doc.RootElement);
+    }
+
+    private static Release ParseOne(string repo, JsonElement r)
+    {
         {
-            using var doc = JsonDocument.Parse(json);
-            var r = doc.RootElement;
             var tag = r.GetProperty("tag_name").GetString() ?? "";
             var ver = ParseTag(tag) ?? throw new ToolException($"Не понял номер версии «{tag}»");
             var assets = new List<ReleaseAsset>();

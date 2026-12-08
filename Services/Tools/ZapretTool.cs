@@ -61,28 +61,31 @@ public sealed class ZapretTool : Tool
     /// Версия сборки из service.bat (строка set "LOCAL_VERSION=1.10.4"): старые версии CHIMERION не записывали номер
     /// при установке, и окно писало просто «Установлено». Файл перечитывается только после изменения.
     /// </summary>
-    protected override Version? DetectVersion()
+    protected override string? DetectTag()
     {
         var path = Path.Combine(Dir, "service.bat");
         try
         {
             if (!File.Exists(path)) return null;
             var key = $"{path}|{new FileInfo(path).Length}:{File.GetLastWriteTimeUtc(path).Ticks}";
-            if (_versionCache is { } c && c.Key == key) return c.Version;
-            var v = LocalVersion(File.ReadAllText(path));
+            if (_versionCache is { } c && c.Key == key) return c.Tag;
+            var v = LocalTag(File.ReadAllText(path));
             _versionCache = (key, v);
             return v;
         }
         catch (Exception) { return null; }
     }
 
-    private static (string Key, Version? Version)? _versionCache;
+    private static (string Key, string? Tag)? _versionCache;
 
     /// <summary>Номер из строки set "LOCAL_VERSION=…" в service.bat сборки Flowseal. Null, если строки нет.</summary>
-    internal static Version? LocalVersion(string serviceBat)
+    internal static Version? LocalVersion(string serviceBat) => LocalTag(serviceBat) is { } t ? GitHubRelease.ParseTag(t) : null;
+
+    /// <summary>Точный номер из service.bat, с буквой, если она есть (1.9.9d).</summary>
+    internal static string? LocalTag(string serviceBat)
     {
-        var m = System.Text.RegularExpressions.Regex.Match(serviceBat, @"(?im)^\s*set\s+""?LOCAL_VERSION=([0-9]+(?:\.[0-9]+){1,3})""?\s*$");
-        return m.Success && Version.TryParse(m.Groups[1].Value, out var v) ? v : null;
+        var m = System.Text.RegularExpressions.Regex.Match(serviceBat, @"(?im)^\s*set\s+""?LOCAL_VERSION=([0-9]+(?:\.[0-9]+){1,3}[a-z]?)""?\s*$");
+        return m.Success ? m.Groups[1].Value : null;
     }
     public override bool NeedsAdmin => true;
 
@@ -192,6 +195,8 @@ public sealed class ZapretTool : Tool
         "--dpi-desync-fake-tls", "--dpi-desync-fake-tls-mod", "--dpi-desync-fake-http", "--dpi-desync-fake-quic",
         "--dpi-desync-fake-unknown", "--dpi-desync-fake-unknown-udp", "--dpi-desync-fake-discord", "--dpi-desync-fake-stun",
         "--dpi-desync-hostfakesplit-mod", "--dpi-desync-fakedsplit-pattern",
+        // старые сборки 1.8–1.9 (выбор версии человеком): только числа, без файлов
+        "--dpi-desync-autottl", "--dpi-desync-ttl",
         // winws2 (сборка 2.x)
         "--wf-tcp-out", "--wf-udp-out", "--wf-tcp-empty", "--name", "--template", "--import", "--payload", "--in-range", "--out-range",
         "--blob", "--ipcache-lifetime", "--ipcache-hostname", "--lua-init", "--lua-desync",

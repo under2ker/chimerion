@@ -457,7 +457,7 @@ internal sealed class ToolsWindow
             c.Message.Visibility = st.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         }
 
-        var ver = foreign ? "Запущена ваша копия, не из CHIMERION" : installed ? (t.InstalledVersion is { } iv ? $"Версия {iv}" : "Установлено") : "Скачается с GitHub при первом включении";
+        var ver = foreign ? "Запущена ваша копия, не из CHIMERION" : installed ? (t.InstalledVersion is { } iv ? $"Версия {(t.InstalledTag is { } it ? VersionKey(it) : iv.ToString())}" : "Установлено") : "Скачается с GitHub при первом включении";
         if (t.UpdateAvailable) ver += $" · доступна {t.Latest!.Version}";
         c.Version.Text = ver;
         c.Version.SetResourceReference(TextBlock.ForegroundProperty, t.UpdateAvailable ? "Accent" : "Muted");
@@ -575,43 +575,52 @@ internal sealed class ToolsWindow
     }
 
     /// <summary>
-    /// Выбор версии человеком: проверенные разработчиком версии из подписанного каталога (новые первыми, установленная
-    /// отмечена) и последняя с GitHub, если ее еще не проверили (тогда программа спросит, как при обновлении).
-    /// Установка выбранной — как обновление: списки сохраняются, обход перезапускается.
+    /// Выбор версии человеком: все стабильные выпуски с GitHub, которые можно поставить (с контрольной суммой), и
+    /// проверенные разработчиком из подписанного каталога. Новые первыми, установленная и проверенные отмечены.
+    /// Непроверенную программа ставит только после вопроса. Установка — как обновление: списки сохраняются.
     /// </summary>
     private async Task ChooseVersionAsync(Tool t, Button anchor)
     {
         if (_busy) return;
-        var tags = (await t.VerifiedTagsAsync()).ToList();
-        var installed = t.InstalledVersion;
-        var items = VersionMenu(tags, installed, t.Latest?.Tag);
+        var verified = await t.VerifiedTagsAsync();
+        List<string> stable;
+        try { stable = (await t.StableReleasesAsync()).Select(r => r.Tag).ToList(); }
+        catch (ToolException e)
+        {
+            // Без списка с GitHub — хотя бы проверенные и последняя известная
+            stable = t.Latest is { } l ? new List<string> { l.Tag } : new List<string>();
+            SetStatus(t, $"Полный список версий не загрузился: {e.Message}", false);
+        }
+        var items = VersionMenu(stable, verified, t.InstalledTag);
         if (items.Count == 0)
         {
-            SetStatus(t, "Список проверенных версий еще не загружен. Попробуйте позже", true);
+            SetStatus(t, "Список версий не загрузился. Попробуйте позже", true);
             return;
         }
         Menu(anchor, items.Select(i => (i.Title, i.Hint, i.Current, (Action)(() =>
         {
             if (i.Current) return;
-            _ = RunAsync(t, $"Установлена версия {i.Tag}", p => t.InstallVersionAsync(i.Tag, p, CancellationToken.None), "Смена версии");
+            _ = RunAsync(t, $"Установлена версия {VersionKey(i.Tag)}", p => t.InstallVersionAsync(i.Tag, p, CancellationToken.None), "Смена версии");
         }))));
     }
 
-    /// <summary>Пункты меню версий: проверенные (новые первыми) и непроверенная последняя, если ее нет среди них.</summary>
-    internal static List<(string Tag, string Title, string? Hint, bool Current)> VersionMenu(IReadOnlyList<string> verified, Version? installed, string? latestTag)
+    private static string VersionKey(string tag) => tag.Trim().TrimStart('v', 'V');
+
+    /// <summary>Пункты меню версий: стабильные и проверенные без повторов, новые первыми (1.9.9d выше 1.9.9c).</summary>
+    internal static List<(string Tag, string Title, string? Hint, bool Current)> VersionMenu(IReadOnlyList<string> stable, IReadOnlyList<string> verified, string? installedTag)
     {
         var list = new List<(string, string, string?, bool)>();
-        var all = verified.ToList();
-        if (latestTag != null && Services.Tools.GitHubRelease.ParseTag(latestTag) is { } lv
-            && !all.Any(v => Services.Tools.GitHubRelease.ParseTag(v) == lv)) all.Insert(0, latestTag);
+        var all = stable.Concat(verified)
+            .Where(t => GitHubRelease.ParseTag(t) != null)
+            .GroupBy(VersionKey, StringComparer.OrdinalIgnoreCase).Select(g => g.First())
+            .OrderByDescending(t => GitHubRelease.ParseTag(t)).ThenByDescending(VersionKey, StringComparer.OrdinalIgnoreCase);
         foreach (var tag in all)
         {
-            var v = Services.Tools.GitHubRelease.ParseTag(tag);
-            var current = installed != null && v == installed;
-            var checkedOk = verified.Contains(tag);
-            var num = v?.ToString() ?? tag;
-            var title = current ? $"{num} — установлена" : checkedOk ? num : $"{num} — еще не проверена";
-            list.Add((tag, title, checkedOk ? "Проверена разработчиком CHIMERION" : "Свежая версия автора, разработчик ее еще не проверил", current));
+            var num = VersionKey(tag);
+            var current = installedTag != null && string.Equals(num, VersionKey(installedTag), StringComparison.OrdinalIgnoreCase);
+            var ok = verified.Any(v => string.Equals(VersionKey(v), num, StringComparison.OrdinalIgnoreCase));
+            var title = current ? $"{num} — установлена" : ok ? $"{num} — проверена" : num;
+            list.Add((tag, title, ok ? "Проверена разработчиком CHIMERION" : "Разработчик CHIMERION эту версию не проверял: программа спросит перед установкой", current));
         }
         return list;
     }
