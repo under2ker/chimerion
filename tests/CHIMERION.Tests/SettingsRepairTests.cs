@@ -17,7 +17,7 @@ public class SettingsRepairTests
         Assert.Null(st.Sources);
         var fixedCount = SettingsRepair.FillNullCollections(st, new AppSettings());
         Assert.True(fixedCount >= 3);
-        Assert.Equal(new AppSettings().Sources.Count, st.Sources.Count);
+        Assert.Equal(new AppSettings().Sources.Count, st.Sources!.Count);
         Assert.Equal(new AppSettings().Targets.Select(t => t.Name), st.Targets.Select(t => t.Name));
         Assert.NotEmpty(st.DiscoveryQueries);
         Assert.Equal(9, st.TimeoutSeconds); // обычные значения не тронуты
