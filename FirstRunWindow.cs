@@ -70,7 +70,7 @@ internal static class FirstRunWindow
 
         // ----- Как запускаться -----
         root.Children.Add(Ui.Section("Как запускаться"));
-        var autoBox = new CheckBox { Content = "Запускать вместе с Windows (рекомендуем)", IsChecked = autoStart, Margin = new Thickness(0, 6, 0, 0) };
+        var autoBox = new CheckBox { Content = "Запускать вместе с Windows (рекомендую)", IsChecked = autoStart, Margin = new Thickness(0, 6, 0, 0) };
         var trayBox = new CheckBox { Content = "Крестик прячет программу в трей", IsChecked = closeToTray, Margin = new Thickness(0, 12, 0, 0) };
         var keysBox = new CheckBox { Content = "Сочетания клавиш из любой программы", IsChecked = hotkeys, Margin = new Thickness(0, 12, 0, 0) };
         var hint = (string t) => Ui.Hint(t, 3).With(x => x.Margin = new Thickness(26, 3, 0, 0));

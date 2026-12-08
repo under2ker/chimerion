@@ -33,7 +33,7 @@ internal static class TicketsWindow
         var root = Ui.Root();
         var count = store.Items.Count;
         root.Children.Add(DnexDialog.Header(DialogKind.Info, "Мои обращения",
-            count == 0 ? "Здесь появятся ваши сообщения разработчику и ответы на них"
+            count == 0 ? "Здесь появятся ваши сообщения мне и мои ответы"
                        : "Статус и ответы приходят сюда сами, программа проверяет их раз в полчаса", glyph: "send"));
 
         if (count == 0)
@@ -73,7 +73,7 @@ internal static class TicketsWindow
         if (!string.IsNullOrWhiteSpace(t.Reply))
         {
             var reply = new StackPanel();
-            reply.Children.Add(new TextBlock { Text = "Ответ разработчика", FontSize = 11, FontWeight = FontWeights.SemiBold }.Ref(TextBlock.ForegroundProperty, "Accent"));
+            reply.Children.Add(new TextBlock { Text = "Мой ответ", FontSize = 11, FontWeight = FontWeights.SemiBold }.Ref(TextBlock.ForegroundProperty, "Accent"));
             reply.Children.Add(new TextBlock { Text = t.Reply, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) });
             body.Children.Add(new Border { CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 10, 12, 10), Margin = new Thickness(0, 10, 0, 0), Child = reply }
                 .Ref(Border.BackgroundProperty, "Surface2"));

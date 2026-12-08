@@ -165,7 +165,7 @@ internal sealed class BypassSitesWindow
         return page;
     }
 
-    /// <summary>Плитка набора: название, метка «рекомендуем», число доменов и пояснение. Щелчок выбирает.</summary>
+    /// <summary>Плитка набора: название, метка «рекомендую», число доменов и пояснение. Щелчок выбирает.</summary>
     private Border Tile(BypassCatalog.Group g)
     {
         var check = new Controls.Icon { Kind = "check", Size = 13, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Opacity = 0 }

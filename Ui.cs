@@ -178,15 +178,15 @@ internal static class Ui
         return d;
     }
 
-    /// <summary>Метка «рекомендуем»: салатовая плашка рядом с вариантом, который стоит выбрать.</summary>
-    public static Border Badge(string text = "рекомендуем") => new Border
+    /// <summary>Метка «рекомендую»: салатовая плашка рядом с вариантом, который стоит выбрать.</summary>
+    public static Border Badge(string text = "рекомендую") => new Border
     {
         CornerRadius = new CornerRadius(6),
         Padding = new Thickness(6, 1, 6, 2), Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
         Child = new TextBlock { Text = text, FontSize = 11, FontWeight = FontWeights.SemiBold }.Ref(TextBlock.ForegroundProperty, "Lime"),
     }.Ref(Border.BackgroundProperty, "LimeSoft");
 
-    /// <summary>Галочка набора: название с числом доменов и метка «рекомендуем», если набор советуем выбрать.</summary>
+    /// <summary>Галочка набора: название с числом доменов и метка «рекомендую», если набор советуем выбрать.</summary>
     public static CheckBox SetCheck(string title, int count, string note, bool recommended, bool on)
     {
         var text = new TextBlock { TextWrapping = TextWrapping.Wrap, MaxWidth = 205 };
@@ -207,7 +207,7 @@ internal static class Ui
     public static WrapPanel ChoiceBar(IReadOnlyList<CheckBox> checks, Func<CheckBox, bool> recommended)
     {
         void Set(Func<CheckBox, bool> on) { foreach (var c in checks) c.IsChecked = on(c); }
-        var rec = Action("Рекомендуемые", "Strong", () => Set(recommended)).With(b => b.ToolTip = "Отметить только то, что помечено «рекомендуем»");
+        var rec = Action("Рекомендуемые", "Strong", () => Set(recommended)).With(b => b.ToolTip = "Отметить только то, что помечено «рекомендую»");
         var all = Action("Выбрать все", "Ghost", () => Set(_ => true));
         var none = Action("Снять все", "Ghost", () => Set(_ => false));
         var bar = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };

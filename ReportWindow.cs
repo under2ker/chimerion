@@ -62,13 +62,13 @@ internal sealed class ReportWindow
     {
         var root = Ui.Root();
         root.Children.Add(DnexDialog.Header(DialogKind.Info, "Сообщить о проблеме",
-            "Обращение получит разработчик. Ответ появится в программе: вы увидите уведомление", glyph: "send"));
+            "Обращение получу я. Ответ появится в программе: вы увидите уведомление", glyph: "send"));
 
         root.Children.Add(Ui.Section("Что случилось", first: true));
         _text.MaxLength = Support.MaxText;
         var textBody = new StackPanel();
         textBody.Children.Add(_text);
-        textBody.Children.Add(Ui.Hint("Что вы делали и что пошло не так. Чем подробнее, тем быстрее найдем причину", 8));
+        textBody.Children.Add(Ui.Hint("Что вы делали и что пошло не так. Чем подробнее, тем быстрее я найду причину", 8));
         root.Children.Add(Ui.Card(textBody, bottom: 0));
 
         root.Children.Add(Ui.Section("Как с вами связаться"));
@@ -81,7 +81,7 @@ internal sealed class ReportWindow
         var contactBody = new StackPanel();
         contactBody.Children.Add(contactRow);
         contactBody.Children.Add(Ui.Hint("Необязательно. Ответ в любом случае появится в программе. Контакт нужен, если хотите получить ответ и вне ее, " +
-                                         "или чтобы мы могли уточнить детали", 8));
+                                         "или если мне понадобится уточнить детали", 8));
         root.Children.Add(Ui.Card(contactBody, bottom: 0));
         BuildKindPicker();
 
@@ -148,7 +148,7 @@ internal sealed class ReportWindow
         var w = DnexDialog.CreateWindow("Что отправится", Ui.Wide);
         var root = Ui.Root();
         root.Children.Add(DnexDialog.Header(DialogKind.Info, "Что отправится",
-            "Ровно этот текст уйдет разработчику. Ничего больше с вашего компьютера не отправляется", glyph: "eye-off"));
+            "Ровно этот текст уйдет мне. Ничего больше с вашего компьютера не отправляется", glyph: "eye-off"));
         var box = Ui.MultiLine(sb.ToString(), 360);
         box.IsReadOnly = true;
         root.Children.Add(Ui.Card(box, bottom: 0));
@@ -181,7 +181,7 @@ internal sealed class ReportWindow
         try
         {
             var ticket = await Support.SendAsync(_store, _token, _text.Text, contact, ReportToSend());
-            _log($"Обращение #{ticket.Id} отправлено разработчику");
+            _log($"Обращение #{ticket.Id} отправлено мне");
             load.Done($"Отчет #{ticket.Id} отправлен");
             ShowDone(ticket);
         }
@@ -214,7 +214,7 @@ internal sealed class ReportWindow
         });
         root.Children.Add(new TextBlock
         {
-            Text = "Разработчик уже получил его и скоро ответит. Ответ появится в программе: вы увидите уведомление, а все обращения лежат в «Диагностика → Мои обращения». " +
+            Text = "Оно уже у меня, скоро отвечу. Ответ появится в программе: вы увидите уведомление, а все обращения лежат в «Диагностика → Мои обращения». " +
                    "Программа проверяет ответы раз в полчаса.",
             TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, Margin = new Thickness(8, 8, 8, 0),
         }.Ref(TextBlock.ForegroundProperty, "Muted"));

@@ -7,7 +7,7 @@ namespace Dnex;
 
 /// <summary>
 /// Вопрос при выходе, когда что-то работает: подключение DNS, обход zapret, ускорение Telegram. Два варианта
-/// карточками: «Выйти и оставить работать» (рекомендуем, Enter) и «Выключить все и выйти»; «Отмена» обычной
+/// карточками: «Выйти и оставить работать» (рекомендую, Enter) и «Выключить все и выйти»; «Отмена» обычной
 /// кнопкой внизу, Esc и закрытие окна тоже отмена. Системное MessageBox делало бы «Да» кнопкой по умолчанию:
 /// лишний Enter выключал бы все.
 /// </summary>
@@ -62,7 +62,7 @@ internal static class ClosePrompt
         return result;
     }
 
-    /// <summary>Вариант карточкой: значок, название, пояснение в одну-две строки, метка «рекомендуем».</summary>
+    /// <summary>Вариант карточкой: значок, название, пояснение в одну-две строки, метка «рекомендую».</summary>
     private static Border Option(string icon, string title, string hint, string color, bool recommended, Action click)
     {
         var badge = new Border

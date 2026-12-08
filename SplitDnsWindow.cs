@@ -492,7 +492,7 @@ internal sealed class SplitDnsWindow
             var keep = results.FirstOrDefault(r => r.Name == SplitDns.Presets[0].Name);
             if (best != null && (keep == null || best.ForeignOk > keep.ForeignOk || keep.RussianOk < keep.RussianTotal)) _recommended = best.Name;
             _checkState.Text = best == null ? "Ни один DNS не прошел проверку российских сайтов полностью"
-                : $"Лучший по проверке: {best.Name}, зарубежное {best.ForeignOk} из {best.ForeignTotal}. Метка «рекомендуем» стоит на нем";
+                : $"Лучший по проверке: {best.Name}, зарубежное {best.ForeignOk} из {best.ForeignTotal}. Метка «рекомендую» стоит на нем";
             load.Done(best == null ? "Ни один DNS не прошел проверку" : $"Лучший: {best.Name}", best == null ? LoadResult.Warn : LoadResult.Ok);
         }
         catch (Exception e) { _checkState.Text = "Проверка не завершилась: " + e.Message; load.Done("Проверка не завершилась", LoadResult.Bad); }

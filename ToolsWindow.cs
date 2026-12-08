@@ -434,7 +434,7 @@ internal sealed class ToolsWindow
             Button? pick = null;
             pick = Ui.Action("Сменить версию", "Ghost", () => _ = ChooseVersionAsync(t, pick!));
             pick.IsEnabled = !_busy;
-            pick.ToolTip = "Обновиться или вернуться на другую версию из проверенных разработчиком CHIMERION";
+            pick.ToolTip = "Обновиться или вернуться на другую версию zapret. Проверенные мной версии отмечены";
             c.Actions.Children.Add(pick);
         }
         c.Actions.Visibility = c.Actions.Children.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
@@ -523,7 +523,7 @@ internal sealed class ToolsWindow
         (s.Source, s.SourceText) = PickerButton(b => Menu(b, sources.Select(x => (x.Title, (string?)x.Note, z.State.IpSetSource == x.Id,
             (Action)(() => ChangeZapret(z, $"Адреса для обхода: {x.Title}", () => z.State.IpSetSource = x.Id,
                 async p => { if (x.Id != null && RemoteLists.Get(x.Id) is { } rl) { p.Report("Скачиваю список адресов…"); await RemoteLists.EnsureAsync(rl); } }))))));
-        s.SourceRow = SettingRow("download", "Источник адресов", Ui.Hint("Рекомендуем «CDN и хостинги»: он меньше задевает лишнее", 2).With(h => h.FontSize = 11), s.Source);
+        s.SourceRow = SettingRow("download", "Источник адресов", Ui.Hint("Рекомендую «CDN и хостинги»: он меньше задевает лишнее", 2).With(h => h.FontSize = 11), s.Source);
         body.Children.Add(s.SourceRow);
 
         s.Games = SettingSwitch(on => ChangeZapret(z, on ? "Обход для игр включен" : "Обход для игр выключен", () => z.State.Games = on));
@@ -620,7 +620,7 @@ internal sealed class ToolsWindow
             var current = installedTag != null && string.Equals(num, VersionKey(installedTag), StringComparison.OrdinalIgnoreCase);
             var ok = verified.Any(v => string.Equals(VersionKey(v), num, StringComparison.OrdinalIgnoreCase));
             var title = current ? $"{num} — установлена" : ok ? $"{num} — проверена" : num;
-            list.Add((tag, title, ok ? "Проверена разработчиком CHIMERION" : "Разработчик CHIMERION эту версию не проверял: программа спросит перед установкой", current));
+            list.Add((tag, title, ok ? "Проверена мной" : "Эта версия мной не проверена: программа спросит перед установкой", current));
         }
         return list;
     }

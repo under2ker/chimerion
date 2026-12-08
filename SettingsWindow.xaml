@@ -197,9 +197,9 @@
                         <TextBlock Text="Запуск и окно" Style="{StaticResource SectionTitle}"/>
                         <Border Style="{StaticResource Card}" Padding="18">
                             <StackPanel>
-                                <CheckBox x:Name="AutoStartBox" Content="Запускать вместе с Windows (рекомендуем)"/>
+                                <CheckBox x:Name="AutoStartBox" Content="Запускать вместе с Windows (рекомендую)"/>
                                 <TextBlock Text="Стартует в трее без прав администратора. Права спросит, только чтобы вернуть DNS" Style="{StaticResource FieldHint}" Margin="26,4,0,0"/>
-                                <CheckBox x:Name="CloseToTrayBox" Content="Крестик прячет программу в трей (рекомендуем)" Margin="0,14,0,0"/>
+                                <CheckBox x:Name="CloseToTrayBox" Content="Крестик прячет программу в трей (рекомендую)" Margin="0,14,0,0"/>
                                 <TextBlock Text="Подключение продолжает работать, программа открывается из трея" Style="{StaticResource FieldHint}" Margin="26,4,0,0"/>
                                 <CheckBox x:Name="HotkeysBox" Content="Сочетания клавиш из любой программы" Margin="0,14,0,0"/>
                                 <TextBlock Text="Ctrl+Alt+D включает и выключает защиту, Ctrl+Alt+K открывает поиск по действиям. Работают, даже когда программа в трее. Если сочетание занято другой программой, CHIMERION об этом скажет" Style="{StaticResource FieldHint}" Margin="26,4,0,0"/>
@@ -210,7 +210,7 @@
                         <TextBlock Text="Обновления" Style="{StaticResource SectionTitle}"/>
                         <Border Style="{StaticResource Card}" Padding="18">
                             <StackPanel>
-                                <CheckBox x:Name="CheckUpdatesBox" Content="Проверять новую версию в фоне (рекомендуем)"/>
+                                <CheckBox x:Name="CheckUpdatesBox" Content="Проверять новую версию в фоне (рекомендую)"/>
                                 <TextBlock Text="При запуске и раз в 6 часов. Обновление ставится одной кнопкой, программа сама перезапустится" Style="{StaticResource FieldHint}" Margin="26,4,0,0"/>
                                 <StackPanel x:Name="RollbackPanel" Visibility="Collapsed" Margin="0,14,0,0">
                                     <TextBlock x:Name="RollbackHint" Style="{StaticResource FieldHint}" TextWrapping="Wrap" Margin="0"/>
@@ -288,17 +288,17 @@
                                 <StackPanel Grid.Column="0">
                                     <TextBlock Text="Таймаут проверки, сек" Style="{StaticResource FieldLabel}"/>
                                     <TextBox x:Name="TimeoutBox" Style="{StaticResource FieldBox}"/>
-                                    <TextBlock Text="от 2 до 30. Рекомендуем 6" Style="{StaticResource FieldHint}"/>
+                                    <TextBlock Text="от 2 до 30. Рекомендую 6" Style="{StaticResource FieldHint}"/>
                                 </StackPanel>
                                 <StackPanel Grid.Column="2">
                                     <TextBlock Text="Проверок одновременно" Style="{StaticResource FieldLabel}"/>
                                     <TextBox x:Name="ParallelBox" Style="{StaticResource FieldBox}"/>
-                                    <TextBlock Text="от 1 до 64. Рекомендуем 24, так стоит по умолчанию. Меньше, если сеть слабая или проверка мешает другим программам" Style="{StaticResource FieldHint}"/>
+                                    <TextBlock Text="от 1 до 64. Рекомендую 24, так стоит по умолчанию. Меньше, если сеть слабая или проверка мешает другим программам" Style="{StaticResource FieldHint}"/>
                                 </StackPanel>
                                 <StackPanel Grid.Column="4">
                                     <TextBlock Text="Обновлять пинг, мин" Style="{StaticResource FieldLabel}"/>
                                     <TextBox x:Name="PingBox" Style="{StaticResource FieldBox}"/>
-                                    <TextBlock Text="от 1 до 60. Рекомендуем 10. Таблица, шапка и трей" Style="{StaticResource FieldHint}"/>
+                                    <TextBlock Text="от 1 до 60. Рекомендую 10. Таблица, шапка и трей" Style="{StaticResource FieldHint}"/>
                                 </StackPanel>
                             </Grid>
                         </Border>
@@ -316,14 +316,14 @@
                                     <StackPanel>
                                         <CheckBox x:Name="AllowSwitchBox" Content="Программа может сама переходить на другой сервер" Checked="AllowSwitch_Changed" Unchecked="AllowSwitch_Changed"/>
                                         <TextBlock Text="Главный переключатель. Без него сервер меняете только вы, и страна, из которой вас видят нейросети, сама не поменяется" Style="{StaticResource FieldHint}" Margin="24,4,0,0"/>
-                                        <CheckBox x:Name="BackupBox" Content="Ставить запасной сервер (рекомендуем)" Margin="24,14,0,0"/>
+                                        <CheckBox x:Name="BackupBox" Content="Ставить запасной сервер (рекомендую)" Margin="24,14,0,0"/>
                                         <TextBlock Text="Второй сервер с той же страной выхода. Если основной перестанет отвечать, Windows перейдет на него за секунды. Вступит в силу после переподключения" Style="{StaticResource FieldHint}" Margin="48,4,0,0"/>
                                         <CheckBox x:Name="SessionBox" Margin="0,14,0,0"><TextBlock Text="Защищенный сеанс: не менять подключение, пока я работаю" TextWrapping="Wrap"/></CheckBox>
                                         <TextBlock Text="Сервер сам не меняется и запасной не ставится: Claude все время видит один адрес. При сбое программа сообщит и предложит замену. Быстро включается в меню трея" Style="{StaticResource FieldHint}" Margin="24,4,0,0"/>
 
                                         <Border BorderBrush="{DynamicResource ControlBorder}" BorderThickness="0,1,0,0" Margin="0,18,0,0" Padding="0,18,0,0">
                                             <StackPanel>
-                                                <CheckBox x:Name="SafetyBox" Content="Защита аккаунтов (рекомендуем)"/>
+                                                <CheckBox x:Name="SafetyBox" Content="Защита аккаунтов (рекомендую)"/>
                                                 <TextBlock Text="Помнит, из какой страны вас видят сервисы, и не меняет ее без вашего согласия: смена страны повышает риск блокировки" Style="{StaticResource FieldHint}" Margin="24,4,0,0"/>
                                                 <DockPanel x:Name="CountryRow" Margin="24,14,0,0">
                                                     <ContentControl x:Name="CountryHost" DockPanel.Dock="Right" VerticalAlignment="Top" Margin="16,0,0,0"/>
@@ -344,12 +344,12 @@
                                         <StackPanel>
                                             <TextBlock Text="Сторож DNS, сек" Style="{StaticResource FieldLabel}"/>
                                             <TextBox x:Name="WatchdogBox" Style="{StaticResource FieldBox}"/>
-                                            <TextBlock Text="от 15 до 600, рекомендуем 60. Работает, пока подключено" Style="{StaticResource FieldHint}"/>
+                                            <TextBlock Text="от 15 до 600, рекомендую 60. Работает, пока подключено" Style="{StaticResource FieldHint}"/>
                                         </StackPanel>
                                         <StackPanel Grid.Column="2">
                                             <TextBlock Text="Проверка сервисов в трее, мин" Style="{StaticResource FieldLabel}"/>
                                             <TextBox x:Name="TrayMinutesBox" Style="{StaticResource FieldBox}"/>
-                                            <TextBlock Text="от 1 до 60, рекомендуем 15. Чаще значит лишние запросы к сервисам с вашего адреса" Style="{StaticResource FieldHint}"/>
+                                            <TextBlock Text="от 1 до 60, рекомендую 15. Чаще значит лишние запросы к сервисам с вашего адреса" Style="{StaticResource FieldHint}"/>
                                         </StackPanel>
                                     </Grid>
                                 </Border>
@@ -368,7 +368,7 @@
                                 <TextBlock Text="Наблюдение за сайтами" Style="{StaticResource SectionTitle}"/>
                                 <Border Style="{StaticResource Card}" Padding="22">
                                     <StackPanel>
-                                        <CheckBox x:Name="SiteWatchBox"><TextBlock Text="Следить за сайтами, которыми я пользуюсь (рекомендуем)" TextWrapping="Wrap"/></CheckBox>
+                                        <CheckBox x:Name="SiteWatchBox"><TextBlock Text="Следить за сайтами, которыми я пользуюсь (рекомендую)" TextWrapping="Wrap"/></CheckBox>
                                         <TextBlock Text="Сообщит, если сайт перестал открываться, и скажет почему. Список хранится только у вас: «Помощь» → «Сайты под наблюдением». Чтобы отличить блокировку провайдера от сбоя самого сайта, нужна проверка снаружи России: в фоне она работает только при включенной галочке «Помогать общей карте серверов» (вкладка «Приватность»)" Style="{StaticResource FieldHint}" Margin="24,4,0,0"/>
                                     </StackPanel>
                                 </Border>
@@ -533,7 +533,7 @@
                                             </TextBlock>
                                         </Grid>
                                         <WrapPanel Margin="0,18,0,0">
-                                            <Button Content="Сообщить о проблеме" Click="Issues_Click" Style="{StaticResource Strong}" Margin="0,0,8,0" ToolTip="Обращение уйдет разработчику, ответ придет в программу"/>
+                                            <Button Content="Сообщить о проблеме" Click="Issues_Click" Style="{StaticResource Strong}" Margin="0,0,8,0" ToolTip="Обращение уйдет мне, ответ придет в программу"/>
                                             <Button Content="История изменений" Click="Changelog_Click" Style="{StaticResource Strong}" ToolTip="Откроется на GitHub"/>
                                         </WrapPanel>
                                     </StackPanel>

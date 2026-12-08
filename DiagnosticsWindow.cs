@@ -169,7 +169,7 @@ internal sealed class DiagnosticsWindow
         left.Children.Add(Add("Повторить", "Ghost", () => _ = RunAsync()));
         var close = Add("Закрыть", "Ghost", () => _w.Close()).With(b => b.IsCancel = true);
         left.Children.Add(Add(Support.Current.Items.Count == 0 ? "Мои обращения" : $"Мои обращения ({Support.Current.Items.Count})", "Strong", TicketsWindow.Show)
-            .With(b => { b.Margin = new Thickness(8, 0, 0, 0); b.ToolTip = "Что вы отправляли разработчику, статус и ответы"; }));
+            .With(b => { b.Margin = new Thickness(8, 0, 0, 0); b.ToolTip = "Что вы отправляли мне, статус и ответы"; }));
         var footer = Ui.Footer(left, Add("Сообщить о проблеме", "Primary", () => _ = BusyAsync(ReportAsync)), close);
         Grid.SetRow(footer, 4); root.Children.Add(footer);
         _w.Content = root;

@@ -214,10 +214,10 @@ public abstract class Tool
         if (pin != null)
         {
             if (Hex(pin.Sha256).Equals(Hex(asset.Sha256), StringComparison.OrdinalIgnoreCase)) return;
-            throw new ToolException($"Файл {asset.Name} версии {r.Tag} на GitHub отличается от проверенного разработчиком CHIMERION. Установка отменена: возможно, релиз подменили");
+            throw new ToolException($"Файл {asset.Name} версии {r.Tag} на GitHub отличается от проверенного мной. Установка отменена: возможно, релиз подменили");
         }
         if (ConfirmUnverified is not { } ask || !await ask(this, r))
-            throw new ToolException($"Версия {r.Tag} еще не проверена разработчиком CHIMERION, установка отменена");
+            throw new ToolException($"Версия {r.Tag} мной еще не проверена, установка отменена");
     }
 
     /// <summary>Включить по кнопке: установить, если еще нет, и запустить. Запоминается для следующих запусков CHIMERION.</summary>
