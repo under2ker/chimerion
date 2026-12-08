@@ -46,15 +46,23 @@ public static class GitHubRelease
         return Version.TryParse(num, out var v) ? v : null;
     }
 
-    public static async Task<Release> LatestAsync(string repo, CancellationToken ct)
+    public static Task<Release> LatestAsync(string repo, CancellationToken ct) =>
+        FetchAsync(repo, $"https://api.github.com/repos/{repo}/releases/latest", null, ct);
+
+    /// <summary>Релиз с этим тегом (для выбора версии человеком: обновиться или вернуться на прежнюю).</summary>
+    public static Task<Release> ByTagAsync(string repo, string tag, CancellationToken ct) =>
+        FetchAsync(repo, $"https://api.github.com/repos/{repo}/releases/tags/{Uri.EscapeDataString(tag)}", tag, ct);
+
+    private static async Task<Release> FetchAsync(string repo, string url, string? tag, CancellationToken ct)
     {
         HttpResponseMessage resp;
-        try { resp = await Api.GetAsync($"https://api.github.com/repos/{repo}/releases/latest", ct); }
+        try { resp = await Api.GetAsync(url, ct); }
         catch (Exception) when (!ct.IsCancellationRequested) { throw new ToolException("GitHub не отвечает"); }
         using (resp)
         {
             if ((int)resp.StatusCode is 403 or 429)
                 throw new ToolException("GitHub временно ограничил запросы с вашего адреса. Попробуйте через час");
+            if (tag != null && (int)resp.StatusCode == 404) throw new ToolException($"Версии {tag} нет на GitHub");
             if (!resp.IsSuccessStatusCode) throw new ToolException($"GitHub ответил {(int)resp.StatusCode}");
             try { return Parse(repo, await resp.Content.ReadAsStringAsync(ct)); }
             catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException)

@@ -3248,5 +3248,17 @@
  "Остаться": "Stay",
  "Пропустить проверку": "Skip check",
  "Открыть форму обращения сразу, без отчета диагностики": "Open the request form right away, without the diagnostics report",
- "Сервер не дослал ответ за {0} с": "The server did not finish the response in {0} s"
+ "Сервер не дослал ответ за {0} с": "The server did not finish the response in {0} s",
+ "Сменить версию": "Change version",
+ "Обновиться или вернуться на другую версию из проверенных разработчиком CHIMERION": "Update or go back to another version verified by the CHIMERION developer",
+ "Список проверенных версий еще не загружен. Попробуйте позже": "The list of verified versions has not loaded yet. Try again later",
+ "Установлена версия {0}": "Version {0} installed",
+ "Смена версии": "Changing version",
+ "Смотрю версию {0} на GitHub…": "Checking version {0} on GitHub…",
+ "Смотрю проверенную версию {0} на GitHub…": "Checking verified version {0} on GitHub…",
+ "Версии {0} нет на GitHub": "Version {0} is not on GitHub",
+ "{0} — установлена": "{0} — installed",
+ "{0} — еще не проверена": "{0} — not verified yet",
+ "Проверена разработчиком CHIMERION": "Verified by the CHIMERION developer",
+ "Свежая версия автора, разработчик ее еще не проверил": "New version from the author, not yet verified by the CHIMERION developer"
 }

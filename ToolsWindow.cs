@@ -429,6 +429,14 @@ internal sealed class ToolsWindow
             up.Content = row; up.IsEnabled = !_busy;
             c.Actions.Children.Add(up);
         }
+        if (t is ZapretTool && installed && !service && !foreign)
+        {
+            Button? pick = null;
+            pick = Ui.Action("Сменить версию", "Ghost", () => _ = ChooseVersionAsync(t, pick!));
+            pick.IsEnabled = !_busy;
+            pick.ToolTip = "Обновиться или вернуться на другую версию из проверенных разработчиком CHIMERION";
+            c.Actions.Children.Add(pick);
+        }
         c.Actions.Visibility = c.Actions.Children.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
 
         // Ход работы или итог последнего действия
@@ -564,6 +572,48 @@ internal sealed class ToolsWindow
         control.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(control, 2); g.Children.Add(control);
         return new Border { Child = g, Padding = new Thickness(0, 8, 0, 8), BorderThickness = new Thickness(0, first ? 0 : 1, 0, 0) }.Ref(Border.BorderBrushProperty, "Border");
+    }
+
+    /// <summary>
+    /// Выбор версии человеком: проверенные разработчиком версии из подписанного каталога (новые первыми, установленная
+    /// отмечена) и последняя с GitHub, если ее еще не проверили (тогда программа спросит, как при обновлении).
+    /// Установка выбранной — как обновление: списки сохраняются, обход перезапускается.
+    /// </summary>
+    private async Task ChooseVersionAsync(Tool t, Button anchor)
+    {
+        if (_busy) return;
+        var tags = (await t.VerifiedTagsAsync()).ToList();
+        var installed = t.InstalledVersion;
+        var items = VersionMenu(tags, installed, t.Latest?.Tag);
+        if (items.Count == 0)
+        {
+            SetStatus(t, "Список проверенных версий еще не загружен. Попробуйте позже", true);
+            return;
+        }
+        Menu(anchor, items.Select(i => (i.Title, i.Hint, i.Current, (Action)(() =>
+        {
+            if (i.Current) return;
+            _ = RunAsync(t, $"Установлена версия {i.Tag}", p => t.InstallVersionAsync(i.Tag, p, CancellationToken.None), "Смена версии");
+        }))));
+    }
+
+    /// <summary>Пункты меню версий: проверенные (новые первыми) и непроверенная последняя, если ее нет среди них.</summary>
+    internal static List<(string Tag, string Title, string? Hint, bool Current)> VersionMenu(IReadOnlyList<string> verified, Version? installed, string? latestTag)
+    {
+        var list = new List<(string, string, string?, bool)>();
+        var all = verified.ToList();
+        if (latestTag != null && Services.Tools.GitHubRelease.ParseTag(latestTag) is { } lv
+            && !all.Any(v => Services.Tools.GitHubRelease.ParseTag(v) == lv)) all.Insert(0, latestTag);
+        foreach (var tag in all)
+        {
+            var v = Services.Tools.GitHubRelease.ParseTag(tag);
+            var current = installed != null && v == installed;
+            var checkedOk = verified.Contains(tag);
+            var num = v?.ToString() ?? tag;
+            var title = current ? $"{num} — установлена" : checkedOk ? num : $"{num} — еще не проверена";
+            list.Add((tag, title, checkedOk ? "Проверена разработчиком CHIMERION" : "Свежая версия автора, разработчик ее еще не проверил", current));
+        }
+        return list;
     }
 
     /// <summary>Меню вариантов под кнопкой выбора (темный стиль меню как у «Перепроверить»).</summary>

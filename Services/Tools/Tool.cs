@@ -8,6 +8,11 @@ public sealed class ToolState
 {
     /// <summary>Установленная версия. Null — не установлен.</summary>
     public string? Version { get; set; }
+    /// <summary>
+    /// Человек сам выбрал версию старше последней («Сменить версию»): при запуске программы не напоминаем о новой,
+    /// в карточке «доступна» остается. Снимается, когда ставится последняя версия.
+    /// </summary>
+    public bool Held { get; set; }
     /// <summary>Включен пользователем: CHIMERION поднимает его при своем запуске.</summary>
     public bool Enabled { get; set; }
     /// <summary>zapret: файл стратегии (general (ALT2).bat).</summary>
@@ -94,11 +99,51 @@ public abstract class Tool
         return Latest;
     }
 
-    /// <summary>Установка или обновление до последнего релиза. Если инструмент работал, он перезапускается.</summary>
+    /// <summary>
+    /// Установка или обновление. Обновление (уже установлено) — до последнего релиза. Первая установка — последняя
+    /// версия из проверенных разработчиком (подписанный каталог), чтобы новички не получали вслепую свежую
+    /// непроверенную; о более новой программа скажет как обычно. Нет проверенных или их не скачать — последняя.
+    /// Если инструмент работал, он перезапускается.
+    /// </summary>
     public async Task InstallAsync(IProgress<string> progress, CancellationToken ct)
     {
-        progress.Report("Смотрю последний релиз на GitHub…");
-        var r = await CheckAsync(ct);
+        Release? r = null;
+        if (!IsInstalled && (await VerifiedTagsAsync(ct)).FirstOrDefault() is { } tag)
+        {
+            progress.Report($"Смотрю проверенную версию {tag} на GitHub…");
+            try { r = await GitHubRelease.ByTagAsync(Repo, tag, ct); }
+            catch (ToolException) when (!ct.IsCancellationRequested) { }
+            try { await CheckAsync(ct); } catch (ToolException) when (!ct.IsCancellationRequested) { } // для «доступна …»
+        }
+        if (r == null) { progress.Report("Смотрю последний релиз на GitHub…"); r = await CheckAsync(ct); }
+        await InstallReleaseAsync(r, progress, ct);
+    }
+
+    /// <summary>Установка выбранной человеком версии (новее или старше установленной).</summary>
+    public async Task InstallVersionAsync(string tag, IProgress<string> progress, CancellationToken ct)
+    {
+        progress.Report($"Смотрю версию {tag} на GitHub…");
+        var r = await GitHubRelease.ByTagAsync(Repo, tag, ct);
+        try { await CheckAsync(ct); } catch (ToolException) when (!ct.IsCancellationRequested) { } // старше ли она последней
+        await InstallReleaseAsync(r, progress, ct);
+    }
+
+    /// <summary>Проверенные разработчиком версии этой программы из подписанного каталога, новые первыми.</summary>
+    public async Task<IReadOnlyList<string>> VerifiedTagsAsync(CancellationToken ct = default)
+    {
+        Dnex.Services.BypassCatalog.Data? catalog = null;
+        try { catalog = await LoadPins(ct); }
+        catch (Exception) when (!ct.IsCancellationRequested) { }
+        return VerifiedTags(catalog, Repo);
+    }
+
+    internal static List<string> VerifiedTags(Dnex.Services.BypassCatalog.Data? catalog, string repo) =>
+        (catalog?.Tools ?? new()).Where(p => p.Repo.Equals(repo, StringComparison.OrdinalIgnoreCase) && GitHubRelease.ParseTag(p.Version) != null)
+            .Select(p => p.Version).Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderByDescending(t => GitHubRelease.ParseTag(t)).ToList();
+
+    private async Task InstallReleaseAsync(Release r, IProgress<string> progress, CancellationToken ct)
+    {
         var asset = PickAsset(r) ?? throw new ToolException($"В релизе {r.Tag} нет файла для Windows");
         await EnsureVettedAsync(r, asset, ct);
         var file = await GitHubRelease.DownloadVerifiedAsync(asset, progress, ct);
@@ -108,6 +153,8 @@ public abstract class Tool
         try { await PlaceAsync(file, progress, ct); }
         finally { try { File.Delete(file); } catch (Exception) { } }
         State.Version = r.Version.ToString();
+        // Старше последней известной — человек выбрал ее сам, не напоминаем при каждом запуске
+        State.Held = Latest != null && r.Version < Latest.Version;
         SaveState();
         if (wasRunning) { progress.Report("Запускаю…"); await StartAsync(); }
     }

@@ -287,7 +287,8 @@ public partial class MainWindow
             try
             {
                 await t.CheckAsync();
-                if (t.UpdateAvailable)
+                // Человек сам остался на старой версии («Сменить версию»): при каждом запуске не напоминаем
+                if (t.UpdateAvailable && !t.State.Held)
                 {
                     Log($"{t.Title}: доступна версия {t.Latest!.Version}, обновить можно в окне «Telegram и YouTube»");
                     ShowToast($"{t.Title}: доступна версия {t.Latest!.Version}", "Warn");
