@@ -77,7 +77,7 @@ internal static class ChimerionDnsWindow
         var w = DnexDialog.CreateWindow("CHIMERION DNS", Ui.Narrow + 40);
         // Шапка сверху, кнопки прижаты к низу, середина прокручивается: на странице главного окна кнопки всегда внизу
         var root = new DockPanel { Margin = new Thickness(24, 22, 24, 20), LastChildFill = true };
-        var header = DnexDialog.Header(DialogKind.Info, "CHIMERION DNS", "Личный Smart DNS от создателей программы", glyph: "star");
+        var header = DnexDialog.Header(DialogKind.Info, "CHIMERION DNS", "Мой личный Smart DNS", glyph: "star");
         DockPanel.SetDock(header, Dock.Top);
         root.Children.Add(header);
 
@@ -128,7 +128,7 @@ internal static class ChimerionDnsWindow
         var box = new StackPanel();
         box.Children.Add(new TextBlock { Text = ChimerionDnsInfo.Promise, FontSize = 19, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap,
             FontFamily = (FontFamily)Application.Current.Resources["DisplayFont"] });
-        box.Children.Add(Ui.Hint("Личный Smart DNS от создателей CHIMERION: свой доступ для нейросетей, а не общий сервер из списка", 6));
+        box.Children.Add(Ui.Hint("Мой личный Smart DNS: свой доступ для нейросетей, а не общий сервер из списка", 6));
         box.Children.Add(Ui.Separator().With(s => s.Margin = new Thickness(0, 14, 0, 14)));
         box.Children.Add(RegionRow());
         var card = Ui.Card(box, bottom: 0);

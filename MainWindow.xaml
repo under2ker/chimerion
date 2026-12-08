@@ -550,7 +550,7 @@
                                         <WrapPanel Orientation="Horizontal">
                                             <TextBlock x:Name="nm" Text="{Binding ShortName}" ToolTip="{Binding Name}" TextTrimming="CharacterEllipsis" MaxWidth="260"/>
                                             <Border Margin="8,0,0,0" Padding="5,0" CornerRadius="4" Background="{DynamicResource PromoChip}" VerticalAlignment="Center"
-                                                    Visibility="{Binding IsPromo, Converter={StaticResource BoolToVis}}" ToolTip="Платный сервер от создателей программы. Подробности: двойной щелчок">
+                                                    Visibility="{Binding IsPromo, Converter={StaticResource BoolToVis}}" ToolTip="Мой платный сервер. Подробности: двойной щелчок">
                                                 <TextBlock Text="от CHIMERION" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Promo}"/>
                                             </Border>
                                             <Border x:Name="newBadge" Margin="8,0,0,0" Padding="5,0" CornerRadius="4" Background="{DynamicResource ChipOk}"
