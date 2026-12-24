@@ -10,6 +10,92 @@ namespace Dnex.Tests;
 [Collection("scenarios")]
 public class SiteWatchTests
 {
+    private static readonly TimeSpan Every = TimeSpan.FromMinutes(30);
+    private static readonly DateTime Start = new(2026, 12, 22, 22, 30, 0, DateTimeKind.Local);
+
+    private static SiteWatch Watch(int count)
+    {
+        var watch = new SiteWatch();
+        foreach (var host in Enumerable.Range(1, count).Select(i => $"site{i}.com"))
+            watch.Sites[host] = new SiteWatch.Site { Host = host, Seen = 2, EverOk = true, LastSeen = Start };
+        return watch;
+    }
+
+    private static (List<SiteWatch.Change> Changes, List<SiteWatch.Site> Reports) Round(
+        SiteWatch watch, int minute, List<string> log, int working = 0, bool force = false)
+    {
+        var now = Start.AddMinutes(minute);
+        var due = force ? watch.Sites.Values.ToList() : watch.Due(now, Every);
+        var changes = new List<SiteWatch.Change>();
+        foreach (var site in due)
+            if (watch.Apply(site, working-- > 0 ? SiteWatch.Verdict.Ok : SiteWatch.Verdict.Blocked, null, now.AddSeconds(3)) is { } change)
+                changes.Add(change);
+        return (changes, watch.FinishRound(due, changes, now, Every, log.Add));
+    }
+
+    [Fact]
+    public void Repeated_group_outage_survives_reload_and_backs_off_until_two_successes()
+    {
+        var w = Watch(4);
+        var log = new List<string>();
+        var attempts = new List<int>();
+        for (int minute = -5; minute <= 65; minute += 5)
+        {
+            if (w.Due(Start.AddMinutes(minute), Every).Count > 0) attempts.Add(minute);
+            var (changes, reports) = Round(w, minute, log);
+            Assert.Empty(changes);
+            Assert.Empty(reports);
+            if (minute == 10)
+                w = System.Text.Json.JsonSerializer.Deserialize<SiteWatch>(System.Text.Json.JsonSerializer.Serialize(w))!;
+        }
+        Assert.Equal(new[] { -5, 0, 5, 15, 35, 65 }, attempts);
+        Assert.Single(log);
+        Assert.Empty(w.Due(Start.AddMinutes(70), Every));
+        Assert.Empty(Round(w, 70, log, working: 4, force: true).Changes);
+        Assert.Single(log);
+        Assert.Empty(Round(w, 75, log, working: 4).Changes);
+        Assert.Equal(2, log.Count);
+        Assert.Contains("75 мин", log.Last());
+        Assert.Contains("сайтов: 0", log.Last());
+        Assert.DoesNotContain(log, msg => msg.Contains(".com"));
+        Assert.All(w.Sites.Values, s => { Assert.False(s.Down); Assert.Null(s.GroupSince); });
+        Round(w, 110, log);
+        Round(w, 115, log);
+        Assert.Equal(3, log.Count);
+    }
+
+    [Fact]
+    public void Persistent_single_failure_returns_to_normal_alerts_after_the_group_recovers()
+    {
+        var w = Watch(4);
+        var log = new List<string>();
+        Round(w, -5, log);
+        Round(w, 0, log);
+        Round(w, 5, log, working: 3);
+        var result = Round(w, 10, log, working: 3);
+        Assert.True(Assert.Single(result.Changes).Down);
+        Assert.Empty(result.Reports);
+        Assert.Contains("сайтов: 1", log.Last());
+        Assert.Single(w.Due(Start.AddMinutes(15), Every));
+        Round(w, 15, log, working: 1);
+        Assert.False(Assert.Single(Round(w, 20, log, working: 1).Changes).Down);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void Separate_failures_still_alert_and_retry_normally(int count)
+    {
+        var w = Watch(count);
+        var log = new List<string>();
+        Round(w, -5, log);
+        var result = Round(w, 0, log);
+        Assert.Equal(count, result.Changes.Count);
+        Assert.Equal(count, result.Reports.Count);
+        Assert.Equal(count, w.Due(Start.AddMinutes(5), Every).Count);
+        Assert.Empty(log);
+    }
+
     [Theory]
     [InlineData("static.cdn.example.co.uk", "example.co.uk")]
     [InlineData("www.figma.com.", "figma.com")]

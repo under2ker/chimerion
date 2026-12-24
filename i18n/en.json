@@ -3283,6 +3283,7 @@
  "Не подтвержден": "Not confirmed",
  "API отвечает. {0}": "API responded. {0}",
  "Доступ не подтвержден: {0}": "Access not confirmed: {0}",
+ "Проверка сайтов: общий сбой с {0} завершен за {1} мин. По-прежнему недоступно сайтов: {2}": "Site check: the outage that started at {0} ended after {1} min. Sites still unavailable: {2}",
  "Переключиться на «{0}» не удалось. Возвращаю прежний сервер «{1}»": "Could not switch to {0}. Restoring the previous server {1}",
  "Переключиться не удалось. Проверьте DNS в диагностике.": "Could not switch. Check your DNS in Diagnostics.",
  "Подключиться к «{0}» не получилось, и вернуть «{1}» тоже не вышло (подробности в журнале). Проверьте DNS в диагностике.": "Could not connect to {0} or restore {1}. See the log for details. Check your DNS in Diagnostics.",

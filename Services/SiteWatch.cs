@@ -48,6 +48,9 @@ public sealed class SiteWatch
         /// <summary>Хоть раз открывался: о падении сообщаем только для таких (трекеры и мертвые адреса не шумят).</summary>
         public bool EverOk { get; set; }
         public bool Down { get; set; }
+        // Общая метка только у сайтов, упавших в одном круге. Сохраняется между запусками.
+        public DateTime? GroupSince { get; set; }
+        public DateTime? RetryAt { get; set; }
         public string? Detail { get; set; }
     }
 
@@ -129,10 +132,12 @@ public sealed class SiteWatch
                 Sites.Remove(extra);
     }
 
-    /// <summary>Что проверить в этом круге: сайты под наблюдением, давно не проверенные первыми; упавшие в каждом круге.</summary>
+    /// <summary>Что проверить в этом круге: сайты под наблюдением, давно не проверенные первыми; при массовом сбое увеличиваем паузу.</summary>
     public List<Site> Due(DateTime now, TimeSpan every) =>
         Sites.Values.Where(s => s.Seen >= SeenToWatch && !Ignored.Contains(s.Host) && !IsNotSite(s))
-             .Where(s => s.Fails > 0 || s.Down || s.LastChecked == null || now - s.LastChecked >= every)
+             .Where(s => s.GroupSince != null && s.Fails > 0 && s.RetryAt is { } retry
+                 ? retry <= now || retry - now > every
+                 : s.Fails > 0 || s.Down || s.LastChecked == null || now - s.LastChecked >= every)
              .OrderByDescending(s => s.Fails > 0 || s.Down).ThenBy(s => s.LastChecked ?? DateTime.MinValue)
              .Take(PerRound).ToList();
 
@@ -165,6 +170,46 @@ public sealed class SiteWatch
             return new Change(s, true);
         }
         return null;
+    }
+
+    /// <summary>Один сбой вместо серии уведомлений. Возвращает результаты, пригодные для общей карты.</summary>
+    internal List<Site> FinishRound(List<Site> checkedNow, List<Change> changes, DateTime now, TimeSpan every, Action<string> log)
+    {
+        const int threshold = 3;
+        var downs = changes.Where(c => c.Down && c.Site.GroupSince == null).ToList();
+        if (downs.Count >= threshold)
+        {
+            foreach (var c in downs) c.Site.GroupSince = now;
+            log($"Проверка сайтов: сразу {downs.Count} перестали открываться, похоже на сбой сети. Перепроверю через 5 минут");
+        }
+
+        // Не передаем групповые отказы, включая первый круг до подтверждения падения.
+        bool manyFailed = checkedNow.Count(s => s.Fails > 0 && s.EverOk) >= threshold;
+        var reports = checkedNow.Where(s => s.GroupSince == null && (!manyFailed || s.State == Verdict.Ok)).ToList();
+        changes.RemoveAll(c => c.Site.GroupSince != null);
+        foreach (var site in checkedNow.Where(s => s.GroupSince != null))
+        {
+            // Отсчет от начала круга, чтобы время самих запросов не добавляло лишние пять минут.
+            int minutes = (site.Fails - FailsToAlert) switch { <= 0 => 5, 1 => 10, 2 => 20, _ => 30 };
+            site.RetryAt = now.AddMinutes(Math.Min(minutes, every.TotalMinutes));
+        }
+
+        foreach (var group in Sites.Values.Where(s => s.GroupSince != null).GroupBy(s => s.GroupSince!.Value))
+        {
+            var remaining = group.Where(s => s.Down).ToList();
+            // При первом успехе ждем обычного второго подтверждения. Единичные отказы снова ведем отдельно.
+            bool continuing = remaining.Count >= threshold || remaining.Any(s => s.Oks > 0);
+            foreach (var site in group.Where(s => !continuing || !s.Down))
+            {
+                site.GroupSince = null;
+                site.RetryAt = null;
+            }
+            if (continuing) continue;
+            int minutes = Math.Max(0, (int)(now - group.Key).TotalMinutes);
+            log($"Проверка сайтов: общий сбой с {group.Key:dd.MM HH:mm} завершен за {minutes} мин. По-прежнему недоступно сайтов: {remaining.Count}");
+            foreach (var site in remaining) changes.Add(new Change(site, true));
+        }
+        return reports;
     }
 
     public static string Describe(Verdict v) => v switch

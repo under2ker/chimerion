@@ -84,10 +84,10 @@ public partial class MainWindow
     private async Task SitesRoundAsync(bool force = false)
     {
         if (!_settings.SiteWatch || _sitesBusy || _busyConn) return;
-        if (!await SystemCheck.NetworkUpAsync() || SystemCheck.ActiveVpns().Count > 0) return;
         _sitesBusy = true;
         try
         {
+            if (!await SystemCheck.NetworkUpAsync() || SystemCheck.ActiveVpns().Count > 0 || _busyConn) return;
             var now = DateTime.Now;
             _sites.Observe(await Task.Run(SiteWatch.CachedNames), now);
             var due = force ? _sites.Sites.Values.Where(s => s.Seen >= SiteWatch.SeenToWatch && !_sites.Ignored.Contains(s.Host) && !SiteWatch.IsNotSite(s)).ToList()
@@ -108,16 +108,7 @@ public partial class MainWindow
                 if (_sites.Apply(s, v, detail, DateTime.Now) is { } ch) changes.Add(ch);
                 checkedNow.Add(s);
             }
-            // Несколько сайтов упали в одном круге: это скорее сбой сети, чем блокировка каждого. Не тревожим, а перепроверим
-            var downs = changes.Where(c => c.Down).ToList();
-            if (downs.Count >= 3)
-            {
-                Log($"Проверка сайтов: сразу {downs.Count} перестали открываться, похоже на сбой сети. Перепроверю через 5 минут");
-                foreach (var c in downs) { c.Site.Down = false; c.Site.Fails = SiteWatch.FailsToAlert - 1; }
-                changes.RemoveAll(c => c.Down);
-            }
-            // Сбой сети в общую карту не отправляем: он про этот компьютер, а не про провайдера
-            else CrowdCollectSites(checkedNow);
+            CrowdCollectSites(_sites.FinishRound(checkedNow, changes, now, SiteEvery, msg => Log(msg)));
             foreach (var ch in changes) ReportSite(ch);
             _sites.Save();
             SitesWindow.Refresh();
