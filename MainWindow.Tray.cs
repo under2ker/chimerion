@@ -68,13 +68,13 @@ public partial class MainWindow
         var active = DnsSwitcher.GetActive();
         var srv = active == null ? null : _servers.FirstOrDefault(x => x.Id == active.ServerId);
         if (srv == null) return;
-        string Mark(ServiceState x) => x.Access.StartsWith("✓") ? "✓" : x.Access.Contains("закрыт") ? "✗ регион" : "✗";
+        string Mark(ServiceState x) => x.Unconfirmed ? "не подтвержден" : x.Access.StartsWith("✓") ? "✓" : x.Access.Contains("закрыт") ? "✗ регион" : "✗";
         srv.Summary = string.Join(" · ", snap.Services.Select(x => $"{x.Name} {Mark(x)}"));
         // Выход активного сервера, измеренный этой проверкой, идет в историю постоянства выхода
         if (snap.Services.FirstOrDefault(x => x.Name == "Claude" && x.Proxied && snap.Measured(x))?.Egress is { } exit) srv.NoteExit(exit);
         srv.Status = snap.Services.All(x => x.Access.StartsWith("✓")) ? ServerStatus.Ok
                    : snap.Services.Any(x => x.Access.StartsWith("✓")) ? ServerStatus.Partial
-                   : ServerStatus.Fail;
+                   : snap.Services.Any(x => x.Unconfirmed) ? ServerStatus.Unknown : ServerStatus.Fail;
     }
 
     private DateTime _trayFullAt = DateTime.MinValue;
@@ -94,8 +94,11 @@ public partial class MainWindow
         snap.EgressCity ??= last.EgressCity;
         snap.EgressOrg ??= last.EgressOrg;
         for (int i = 0; i < snap.Services.Count; i++)
-            if (snap.Services[i].Egress == null && last.Services.FirstOrDefault(x => x.Name == snap.Services[i].Name)?.Egress is { } e)
-                snap.Services[i] = snap.Services[i] with { Egress = e };
+        {
+            var service = snap.Services[i];
+            var previous = last.Services.FirstOrDefault(x => x.Name == service.Name);
+            snap.Services[i] = service.WithLastSite(previous) with { Egress = service.Egress ?? previous?.Egress };
+        }
     }
 
     /// <summary>Проверяет сервисы в фоне для трея. Повторный вызов во время проверки пропускается.</summary>
@@ -293,7 +296,7 @@ public partial class MainWindow
         {
             var svc = snap?.Services.FirstOrDefault(x => x.Name == name);
             // 0 — не проверено, 1 — доступен, 2 — недоступен
-            var state = svc == null ? 0 : svc.Access.StartsWith("✓") ? 1 : 2;
+            var state = svc == null || svc.Unconfirmed ? 0 : svc.Access.StartsWith("✓") ? 1 : 2;
             _traySvc.SetState(name, state);
         }
     }

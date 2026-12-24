@@ -3273,7 +3273,18 @@
  "Исходный DNS восстановлен не полностью": "Original DNS settings were only partially restored",
  "Исходный DNS восстановлен не полностью. Копия сохранена. Откройте «Диагностику» и нажмите «Вернуть настройки».": "Original DNS settings were only partially restored. The backup was kept. Open Diagnostics and select Restore settings.",
  "Копия сохранена. Подключите адаптер и повторите восстановление.": "The backup was kept. Reconnect the adapter and try restoring again.",
+ "Сайт ответил": "Site responded",
+ "Сайт отказал в доступе": "The site denied access",
+ "Сайт просит пройти проверку в браузере": "The site requires a browser check",
+ "Сайт временно ограничил запросы. Попробуйте позже": "The site has temporarily limited requests. Try again later",
+ "Вместо сайта получена страница ошибки": "The site returned an error page",
+ "Проверен только API. Нажмите «Проверить все»": "Only the API was checked. Select Check all",
+ "Доступ к сайту подтвердить не удалось": "Could not confirm access to the site",
+ "Не подтвержден": "Not confirmed",
+ "API отвечает. {0}": "API responded. {0}",
+ "Доступ не подтвержден: {0}": "Access not confirmed: {0}",
  "Переключиться на «{0}» не удалось. Возвращаю прежний сервер «{1}»": "Could not switch to {0}. Restoring the previous server {1}",
  "Переключиться не удалось. Проверьте DNS в диагностике.": "Could not switch. Check your DNS in Diagnostics.",
- "Подключиться к «{0}» не получилось, и вернуть «{1}» тоже не вышло (подробности в журнале). Проверьте DNS в диагностике.": "Could not connect to {0} or restore {1}. See the log for details. Check your DNS in Diagnostics."
+ "Подключиться к «{0}» не получилось, и вернуть «{1}» тоже не вышло (подробности в журнале). Проверьте DNS в диагностике.": "Could not connect to {0} or restore {1}. See the log for details. Check your DNS in Diagnostics.",
+ "Доступ подтвержден не для всех нейросетей": "Access could not be confirmed for all AI services."
 }

@@ -193,6 +193,7 @@ public partial class MainWindow
                 load?.Progress(1, 4);
                 await new ServerChecker(_settings).CheckAsync(s, CancellationToken.None);
             }
+            if (auto && s.Status == ServerStatus.Unknown && s.Chips.Any(c => c.State == "unknown")) return false;
             if (s.Status == ServerStatus.Fail && (auto ||
                 !DnexDialog.Ask($"«{s.DisplayName}» сейчас не работает", $"Причина: {s.FailReason}\n\nВсе равно подключиться?",
                     "Подключиться", windowTitle: "Подключение")))

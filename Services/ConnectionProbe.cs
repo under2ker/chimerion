@@ -29,7 +29,19 @@ public sealed class NetSnapshot
 }
 
 /// <summary>Состояние сервиса. Access — короткий статус для плитки, Note — причина подробно (подсказка и журнал).</summary>
-public sealed record ServiceState(string Name, string Host, string ResolvedIp, bool Proxied, string Access, string? Note = null, Egress? Egress = null);
+public sealed record ServiceState(string Name, string Host, string ResolvedIp, bool Proxied, string Access, string? Note = null, Egress? Egress = null)
+{
+    internal ServiceAccess.Result? Site { get; init; }
+    internal bool Unconfirmed => Site is not (null or ServiceAccess.Result.Open or ServiceAccess.Result.Closed);
+
+    // Облегченная проверка проверяет только API. Она не доказывает восстановление сайта.
+    internal ServiceState WithLastSite(ServiceState? previous)
+    {
+        if (Site != ServiceAccess.Result.Unchecked || previous?.Site == null ||
+            previous.Host != Host || previous.ResolvedIp != ResolvedIp || previous.Proxied != Proxied) return this;
+        return this with { Site = previous.Site, Access = previous.Access, Note = previous.Note };
+    }
+}
 
 /// <summary>
 /// Smart DNS не меняет внешний IP — это нормально. Подключение видно по другому:
@@ -128,10 +140,8 @@ public static class ConnectionProbe
     /// <summary>Читаем не больше 64 КБ: для поиска маркера блокировки этого достаточно, большой ответ не даст ложную ошибку.</summary>
     private static async Task<string> ReadLimitedAsync(HttpResponseMessage resp, CancellationToken ct)
     {
-        var buf = new byte[64 * 1024];
-        int len = 0, n;
         await using var st = await resp.Content.ReadAsStreamAsync(ct);
-        while (len < buf.Length && (n = await st.ReadAsync(buf.AsMemory(len), ct)) > 0) len += n;
+        var (buf, len) = await ServerChecker.ReadBodyAsync(st, 64 * 1024, TimeSpan.FromSeconds(12), ct);
         return System.Text.Encoding.UTF8.GetString(buf, 0, len);
     }
 
@@ -178,39 +188,27 @@ public static class ConnectionProbe
 
         string access;
         string? note = null;
+        ServiceAccess.Result? siteResult = null;
         try
         {
-            var result = await ProbeAsync(http, t, web, ct);
-            access = result switch
-            {
-                ServiceAccess.Result.Open => "✓ доступен",
-                ServiceAccess.Result.Closed => "✗ доступ закрыт",
-                _ => "✗ сервис не отвечает",
-            };
-
+            var result = await ProbeAsync(http, t, web, ct, operation.Detail);
+            if (web) siteResult = result;
             if (!web && result == ServiceAccess.Result.Open)
             {
-                // API без ключа отвечает одинаково из закрытого региона и через прокси (Gemini):
-                // без подмены адреса доступ не подтвержден
                 if (t.RequiresProxy && compared && !proxied)
                 {
                     access = "✗ не подтвержден";
                     note = "Без подмены адреса доступ не подтвердить: без ключа API сервис отвечает одинаково из любого региона";
                 }
-                // Сайт сервиса: если он закрыт (регион, капча Google), в браузере сервисом не пользоваться
-                else if (!light && ServerChecker.SplitWebCheck(t) is { } site)
+                else if (ServerChecker.SplitWebCheck(t) is { } site)
                 {
-                    try
-                    {
-                        if (await ProbeAsync(http, site, web: true, ct) == ServiceAccess.Result.Closed)
-                        {
-                            access = "✗ доступ закрыт";
-                            note = $"API отвечает, но сайт {site.Host} закрыт: страница «недоступно в регионе» или капча Google";
-                        }
-                    }
-                    catch (Exception) when (!ct.IsCancellationRequested) { /* сайт не ответил — остается результат API */ }
+                    siteResult = light ? ServiceAccess.Result.Unchecked : await CheckSiteAsync(http, site, ct, operation.Detail);
+                    (access, note) = SiteStatus(siteResult.Value);
                 }
+                else access = "✓ доступен";
             }
+            else if (web) (access, note) = SiteStatus(result);
+            else access = result == ServiceAccess.Result.Closed ? "✗ доступ закрыт" : "✗ сервис не отвечает";
         }
         catch (Exception e) when (!ct.IsCancellationRequested) { operation.Fail(e); access = "✗ " + Friendly(e); }
 
@@ -231,23 +229,46 @@ public static class ConnectionProbe
             catch (Exception) when (!ct.IsCancellationRequested) { }
         }
         operation.Detail($"Доступ={access}; через Smart DNS={proxied}; сравнение DNS выполнено={compared}; страна выхода определена={egress != null}");
-        return new ServiceState(t.Name, t.Host, resolved, proxied, access, note, egress);
+        return new ServiceState(t.Name, t.Host, resolved, proxied, access, note, egress) { Site = siteResult };
+    }
+
+    internal static (string Access, string? Note) SiteStatus(ServiceAccess.Result result) => result switch
+    {
+        ServiceAccess.Result.Open => ("✓ доступен", null),
+        ServiceAccess.Result.Closed => ("✗ доступ закрыт", ServiceAccess.WebReason(result)),
+        _ => ("не подтвержден", ServiceAccess.WebReason(result)),
+    };
+
+    internal static async Task<ServiceAccess.Result> CheckSiteAsync(HttpClient http, CheckTarget site, CancellationToken ct, Action<string> trace)
+    {
+        try { return await ProbeAsync(http, site, true, ct, trace); }
+        catch (Exception e) when (!ct.IsCancellationRequested)
+        {
+            trace("Сайт: " + Friendly(e));
+            return ServiceAccess.Result.Error;
+        }
     }
 
     /// <summary>Один запрос к API или сайту и вердикт по ответу. Для сайта учитывается адрес редиректа.</summary>
-    private static async Task<ServiceAccess.Result> ProbeAsync(HttpClient http, CheckTarget t, bool web, CancellationToken ct)
+    private static async Task<ServiceAccess.Result> ProbeAsync(HttpClient http, CheckTarget t, bool web, CancellationToken ct, Action<string> trace)
     {
         using var resp = await SupportTrace.GetAsync(http, $"https://{t.Host}{t.Path}", HttpCompletionOption.ResponseHeadersRead, ct,
             web ? "Проверка сайта сервиса" : "Проверка API сервиса");
         var body = await ReadLimitedAsync(resp, ct);
         int code = (int)resp.StatusCode;
         var location = resp.Headers.Location?.ToString();
-        if (!web) return ServiceAccess.Classify(t, code, body);
+        if (!web)
+        {
+            var api = ServiceAccess.Classify(t, code, body);
+            trace($"API: HTTP {code}; результат={api}");
+            return api;
+        }
         var verdict = ServiceAccess.ClassifyWeb(t, code, body, location);
         // Google ведет на «sorry», но сам пропускает без капчи: в браузере сайт открывается, это не закрытый доступ
         if (verdict == ServiceAccess.Result.Closed && ServiceAccess.IsGoogleSorry(location)
             && await ServiceAccess.GoogleSorryPassesAsync(http, location!, ct))
-            return ServiceAccess.Result.Open;
+            verdict = ServiceAccess.Result.Open;
+        trace($"Сайт: HTTP {code}; {ServiceAccess.WebReason(verdict)}");
         return verdict;
     }
 }

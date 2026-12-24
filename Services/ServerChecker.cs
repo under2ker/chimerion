@@ -14,7 +14,7 @@ namespace Dnex.Services;
 /// </summary>
 public class ServerChecker
 {
-    internal enum Probe { Ok, Blocked, Error }
+    internal enum Probe { Ok, Blocked, Error, Unconfirmed }
 
     // Сетевые шаги проверки (запрос к серверу, эталон, владелец сети, HTTPS к сервису, trace выхода) виртуальные:
     // сценарные тесты подставляют свои ответы и проверяют, как из них складывается итог, без настоящей сети.
@@ -36,7 +36,7 @@ public class ServerChecker
     /// <summary>ProxyIp — адрес, который сервер выдал вместо настоящего (Smart DNS): это и есть прокси сервиса.</summary>
     /// <param name="ApiMs">Сколько занял запрос к API сервиса через прокси сервера (соединение, TLS и ответ): так видно,
     /// насколько быстро через этот сервер отвечает сама нейросеть, а не только DNS.</param>
-    private sealed record TargetResult(string Part, bool Ok, long? Ms, bool Compared, bool Proxied, string? Error, string? ProxyIp = null, long? ApiMs = null);
+    private sealed record TargetResult(string Part, bool Ok, long? Ms, bool Compared, bool Proxied, string? Error, string? ProxyIp = null, long? ApiMs = null, bool Unconfirmed = false);
 
     private readonly CheckOptions _opt;
 
@@ -146,10 +146,13 @@ public class ServerChecker
         {
             int i = targets.IndexOf(t);
             if (i >= 0) return results[i].Part;
-            return prevChips.GetValueOrDefault(t.Name) switch { "ok" => $"{t.Name} ✓", "region" => $"{t.Name} ✗ регион", _ => $"{t.Name} ✗" };
+            return prevChips.GetValueOrDefault(t.Name) switch { "unknown" => $"{t.Name} не подтвержден", "ok" => $"{t.Name} ✓", "region" => $"{t.Name} ✗ регион", _ => $"{t.Name} ✗" };
         }).ToList();
         int okAll = parts.Count(p => p.Contains('✓'));
         var status = okAll == 0 ? ServerStatus.Fail : okAll == all.Count ? ServerStatus.Ok : ServerStatus.Partial;
+        if (okAll == 0 && (results.Any(r => r.Unconfirmed) ||
+            subset && all.Except(targets).Any(t => prevChips.GetValueOrDefault(t.Name) == "unknown")))
+            status = ServerStatus.Unknown;
         var error = results.Select(r => r.Error).FirstOrDefault(e => e != null);
         // Обычный DNS: подмены нет ни у одного сервиса. Причина пишется всегда, даже если сервисы и так не открылись,
         // иначе строка «Не работает» осталась бы без объяснения
@@ -197,7 +200,7 @@ public class ServerChecker
             bool appeared = status is ServerStatus.Ok or ServerStatus.Partial && s.Status is not (ServerStatus.Ok or ServerStatus.Partial);
             s.Status = status;
             if (appeared) MarkAppeared(s);
-            if (subset) return; // частичная проверка не считается в стабильность
+            if (subset || status == ServerStatus.Unknown) return; // частичная проверка не считается в стабильность
             s.ChecksTotal++;
             if (status != ServerStatus.Fail) { s.ChecksOk++; s.FailStreak = 0; } else s.FailStreak++;
             s.AddHistory(status != ServerStatus.Fail, median);
@@ -251,7 +254,7 @@ public class ServerChecker
 
         // Сайт сервиса и (в глубокой проверке) его дополнительные адреса проверяются одновременно с API, а не после:
         // время проверки сервера — самый медленный из запросов, а не их сумма. Если API закрыт, их результат не нужен,
-        // и они останавливаются. Решение то же: сервис засчитан, только если API открыт и ни один адрес не закрыт.
+        // и они останавливаются. Решение то же: сервис засчитан, только если API и основной сайт ответили успешно, а дополнительные адреса не закрыты явно.
         using var side = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var web = SplitWebCheck(t);
         var webTask = web == null ? null : ProbeSiteAsync(s, web, side.Token, ct);
@@ -265,7 +268,11 @@ public class ServerChecker
         if (state == Probe.Ok && webTask != null)
         {
             var (webState, webNote) = await webTask.ConfigureAwait(false);
-            if (webState == Probe.Blocked) (state, note) = (Probe.Blocked, $"сайт {web!.Host}: {webNote}");
+            if (webState != Probe.Ok)
+            {
+                state = webState == Probe.Blocked ? Probe.Blocked : Probe.Unconfirmed;
+                note = $"сайт {web!.Host}: {webNote}";
+            }
         }
         if (state == Probe.Ok)
         {
@@ -278,9 +285,9 @@ public class ServerChecker
         side.Cancel(); // оставшиеся проверки адресов больше не нужны
 
         // Капча Google — не региональная блокировка: в браузере ее иногда можно пройти. Отдельная пометка
-        var mark = state switch { Probe.Ok => "✓", Probe.Blocked when note.Contains("капч") => "✗ капча", Probe.Blocked => "✗ регион", _ => "✗" };
+        var mark = state switch { Probe.Ok => "✓", Probe.Unconfirmed => "не подтвержден", Probe.Blocked when note.Contains("капч") => "✗ капча", Probe.Blocked => "✗ регион", _ => "✗" };
         return new($"{t.Name} {mark}", state == Probe.Ok, ms, compared, proxied,
-                   state == Probe.Ok ? null : $"{t.Name}: {note}", proxied ? ips[0].ToString() : null, state == Probe.Ok ? apiMs : null);
+                   state == Probe.Ok ? null : $"{t.Name}: {note}", proxied ? ips[0].ToString() : null, state == Probe.Ok ? apiMs : null, state == Probe.Unconfirmed);
     }
 
     /// <summary>
@@ -468,6 +475,7 @@ public class ServerChecker
                 ServiceAccess.Result.Closed when sorry
                     => (Probe.Blocked, "Google показывает капчу на адресе прокси (в браузере ее иногда можно пройти)"),
                 ServiceAccess.Result.Closed => (Probe.Blocked, $"HTTP {code}, доступ закрыт"),
+                _ when isWeb => (Probe.Unconfirmed, $"HTTP {code}, {ServiceAccess.WebReason(verdict)}"),
                 _ => (Probe.Error, $"HTTP {code}, сервис не отвечает нормально"),
             };
         }

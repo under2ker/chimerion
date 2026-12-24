@@ -219,11 +219,12 @@ public partial class MainWindow
         {
             var was = _after != null ? _before?.Services.FirstOrDefault(x => x.Name == svc.Name) : null;
             bool ok = svc.Access.StartsWith("✓");
+            var serviceColor = ok ? B("Ok") : svc.Unconfirmed ? B("Warn") : B("Bad");
             var card = new Border
             {
                 Background = new SolidColorBrush(((SolidColorBrush)B("Surface2")).Color), CornerRadius = new CornerRadius(10), Padding = _compact ? new Thickness(8, 5, 8, 5) : new Thickness(14, 10, 14, 10),
                 Margin = new Thickness(4, 0, 4, 0), BorderThickness = new Thickness(0, 0, 0, 2),
-                BorderBrush = ok ? B("Ok") : B("Bad"),
+                BorderBrush = serviceColor,
             };
             var sp = new StackPanel();
             var head = new DockPanel();
@@ -233,7 +234,7 @@ public partial class MainWindow
                 title.Children.Add(new Image { Source = logo, Width = logoSize, Height = logoSize, Margin = new Thickness(0, 0, _compact ? 6 : 8, 0), Stretch = Stretch.Uniform });
             title.Children.Add(new TextBlock { Text = svc.Name, FontWeight = FontWeights.SemiBold, FontSize = _compact ? 13 : 14, VerticalAlignment = VerticalAlignment.Center });
             head.Children.Add(title);
-            var state = new TextBlock { Text = svc.Access.TrimStart('✓', '✗', ' '), Foreground = ok ? B("Ok") : B("Bad"),
+            var state = new TextBlock { Text = svc.Access.TrimStart('✓', '✗', ' '), Foreground = serviceColor,
                                         HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center,
                                         FontSize = _compact ? 12 : 13, TextTrimming = TextTrimming.CharacterEllipsis,
                                         MaxWidth = _compact ? 120 : 150, Margin = new Thickness(_compact ? 0 : 8, 0, 0, 0),

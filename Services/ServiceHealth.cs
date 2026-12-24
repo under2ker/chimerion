@@ -15,7 +15,7 @@ public sealed class ServiceHealth
 {
     public const int FailsToAlert = 2;
 
-    public enum Problem { None, NoDns, NotProxied, Closed, NoResponse }
+    public enum Problem { None, NoDns, NotProxied, Closed, NoResponse, Unconfirmed }
 
     /// <summary>Изменение для уведомления: сервис упал (Down) или снова работает.</summary>
     public sealed record Change(string Service, bool Down, Problem Problem);
@@ -42,6 +42,7 @@ public sealed class ServiceHealth
     /// <summary>Причина неудачи сервиса по результату проверки подключения. None — сервис открывается.</summary>
     public static Problem Classify(ServiceState s)
     {
+        if (s.Unconfirmed) return Problem.Unconfirmed;
         if (s.Access.StartsWith('✓')) return Problem.None;
         if (s.ResolvedIp is "не резолвится" or "—" or "") return Problem.NoDns;
         if (!s.Proxied) return Problem.NotProxied;
@@ -64,6 +65,12 @@ public sealed class ServiceHealth
         foreach (var (name, problem) in results)
         {
             if (!_services.TryGetValue(name, out var st)) _services[name] = st = new State();
+            if (problem == Problem.Unconfirmed)
+            {
+                // Проверка браузера не повод сменить сервер или объявить о восстановлении.
+                st.Fails = 0;
+                continue;
+            }
             if (problem == Problem.None)
             {
                 if (st.Down) changes.Add(new Change(name, false, Problem.None));

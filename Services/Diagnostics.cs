@@ -107,17 +107,17 @@ public static class Diagnostics
             var access = s.Access.TrimStart('✓', '✗', ' ');
             // Предположение («закрыт для региона или капча») не выдаем за установленную причину
             var unsure = s.Note != null && s.Note.Contains(" или ");
-            // API и сайт проверяются отдельно: «API ответил, сайт не подтвержден» не то же самое, что «закрыт»
-            bool apiOnly = bad && s.Note != null && s.Note.Contains("API отвечает", StringComparison.OrdinalIgnoreCase);
-            var title = !bad ? $"{s.Name}: открывается" : apiOnly ? $"{s.Name}: сайт не подтвержден" : $"{s.Name}: не открывается";
+            bool uncertain = s.Unconfirmed && !closedEgress;
+            var title = !bad ? $"{s.Name}: открывается" : uncertain ? $"{s.Name}: сайт не подтвержден" : $"{s.Name}: не открывается";
             var detail = !bad ? route + where
-                : apiOnly ? "API ответил, открытие сайта подтвердить не удалось." + (unsure ? " Причина не установлена" : "")
+                : uncertain ? $"API отвечает. {s.Note}"
                 : $"Итог проверки: {access}." + (unsure || s.Note == null ? " Причина не установлена" : "");
             var more = bad
-                ? $"Маршрут: {route}{where}." + (s.Note != null ? $" Проверка: {s.Note}." : "") +
-                  (active != null ? " Другой сервер поможет, если сервис закрыт для страны выхода текущего. Если у нового сервера другая страна выхода, программа спросит подтверждение" : "")
+                ? $"Маршрут: {route}{where}." + (!uncertain && s.Note != null ? $" Проверка: {s.Note}." : "") +
+                  (!uncertain && active != null ? " Другой сервер поможет, если сервис закрыт для страны выхода текущего. Если у нового сервера другая страна выхода, программа спросит подтверждение" : "")
                 : s.Note ?? "";
-            items.Add(new DiagItem(bad ? DiagLevel.Bad : DiagLevel.Ok, title, detail, bad && active != null ? "switch" : null, "Подобрать другой сервер", more));
+            var level = uncertain ? DiagLevel.Warn : bad ? DiagLevel.Bad : DiagLevel.Ok;
+            items.Add(new DiagItem(level, title, detail, level == DiagLevel.Bad && active != null ? "switch" : null, "Подобрать другой сервер", more));
         }
         Mark("Аккаунты и адрес выхода");
         // Репутация адресов выхода: только адреса прокси сервера, свой IP пользователя не проверяется

@@ -16,7 +16,7 @@ public static class LogDigest
     private static readonly Regex Failed = new(@"^Итог: (?<name>.+?); (?<how>ошибка|истекло время ожидания|отменено или истекло время ожидания|отменено)(?:;|$)", Opt);
     private static readonly Regex Cause = new(@"^(?<name>.+?): (?:[^:;]{1,40}: )?(?<exc>\w+Exception)(?<rest>.*)$", Opt);
     private static readonly Regex Codes = new(@"; (?:socket=\w+|HTTP=\d+|сеть=(?!None)\w+|тайм-аут)", Opt);
-    private static readonly Regex Access = new(@"^Сервис (?<svc>[^;]+); сайт=(?<web>True|False); облегченная=\w+: Доступ=(?<acc>[✓✗][^;]*)", Opt);
+    private static readonly Regex Access = new(@"^Сервис (?<svc>[^;]+); сайт=(?<web>True|False); облегченная=\w+: Доступ=(?<acc>[✓✗][^;]*|не подтвержден)", Opt);
     private static readonly Regex Version = new(@"^Начало сеанса; версия=(?<v>[^;]+)", Opt);
     private static readonly Regex End = new(@"^Конец сеанса; код выхода=(?<c>-?\d+)", Opt);
     private static readonly Regex ServerId = new(@"номер=(?<id>[0-9a-f]{8,})", Opt);

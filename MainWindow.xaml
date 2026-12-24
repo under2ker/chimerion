@@ -661,6 +661,10 @@
                                                         <Setter TargetName="chip" Property="Background" Value="{DynamicResource ChipOk}"/>
                                                         <Setter TargetName="t" Property="Foreground" Value="{DynamicResource Ok}"/>
                                                     </DataTrigger>
+                                                    <DataTrigger Binding="{Binding State}" Value="unknown">
+                                                        <Setter TargetName="chip" Property="Background" Value="{DynamicResource ChipWarn}"/>
+                                                        <Setter TargetName="t" Property="Foreground" Value="{DynamicResource Warn}"/>
+                                                    </DataTrigger>
                                                     <DataTrigger Binding="{Binding State}" Value="region">
                                                         <Setter TargetName="chip" Property="Background" Value="{DynamicResource ChipWarn}"/>
                                                         <Setter TargetName="t" Property="Foreground" Value="{DynamicResource Warn}"/>

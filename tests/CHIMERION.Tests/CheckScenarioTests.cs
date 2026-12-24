@@ -20,7 +20,7 @@ internal sealed class FakeChecker : ServerChecker
     public Func<string, Probe> Https { get; set; } = _ => Probe.Ok;
     public int ResolveCalls;
 
-    public FakeChecker(AppSettings? st = null) : base(st ?? new AppSettings()) { }
+    public FakeChecker(AppSettings? st = null, CheckOptions? options = null) : base(st ?? new AppSettings(), options) { }
 
     public override async Task<(List<IPAddress> Ips, long Ms)> ResolveViaAsync(DnsServer s, string host, CancellationToken ct)
     {
@@ -46,6 +46,32 @@ internal sealed class FakeChecker : ServerChecker
 public class CheckScenarioTests
 {
     private static DnsServer NewServer() => new() { Name = "Проверяемый", Primary = "203.0.113.50" };
+
+    [Fact]
+    public async Task Successful_api_and_failed_site_do_not_make_a_working_or_junk_server()
+    {
+        var server = NewServer();
+        var checker = new FakeChecker { Https = host => host is "chatgpt.com" or "claude.ai" or "gemini.google.com" ? Probe.Error : Probe.Ok };
+        for (int i = 0; i < 3; i++) await checker.CheckAsync(server, CancellationToken.None);
+        Assert.Equal(ServerStatus.Unknown, server.Status);
+        Assert.All(server.Chips, chip => Assert.Equal("unknown", chip.State));
+        Assert.False(server.IsJunk);
+        Assert.Equal(0, server.ChecksOk);
+        Assert.Equal(0, server.FailStreak);
+    }
+
+    [Fact]
+    public async Task Checking_one_service_preserves_uncertain_sites_on_the_others()
+    {
+        var server = NewServer();
+        server.Summary = "ChatGPT не подтвержден · Claude ✓ · Gemini ✗";
+        var check = new FakeChecker(options: new ServerChecker.CheckOptions(new[] { "Claude" }))
+            { Https = _ => Probe.Blocked };
+        await check.CheckAsync(server, CancellationToken.None);
+        Assert.Equal("unknown", server.Chips.Single(c => c.Name == "ChatGPT").State);
+        Assert.Equal(ServerStatus.Unknown, server.Status);
+        Assert.Equal(0, server.ChecksTotal);
+    }
 
     [Fact]
     public async Task All_services_open_through_proxy()

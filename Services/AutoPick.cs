@@ -26,7 +26,8 @@ public static class AutoPick
         foreach (var s in services)
         {
             var a = s.Access ?? "";
-            if (a.StartsWith('✓')) open++;
+            if (s.Unconfirmed) unknown++;
+            else if (a.StartsWith('✓')) open++;
             else if (a.Contains("не подтвержден", StringComparison.OrdinalIgnoreCase) || a.Contains("не проверен", StringComparison.OrdinalIgnoreCase)) unknown++;
             else closed++;
         }

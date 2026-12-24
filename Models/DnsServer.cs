@@ -546,6 +546,7 @@ public class DnsServer : INotifyPropertyChanged
         ServerStatus.Partial => "Частично",
         ServerStatus.Fail => "Не работает",
         ServerStatus.Checking => "Проверка…",
+        ServerStatus.Unknown when Summary?.Contains("не подтвержден") == true => "Не подтвержден",
         _ => "Не проверен",
     };
 
@@ -560,6 +561,7 @@ public class DnsServer : INotifyPropertyChanged
     {
         if (status == ServerStatus.Partial)
             return string.IsNullOrWhiteSpace(summary) ? "Открываются не все нейросети" : "Открываются не все нейросети: " + summary;
+        if (status == ServerStatus.Unknown && summary?.Contains("не подтвержден") == true) return error ?? summary;
         if (status != ServerStatus.Fail) return "";
         if (noProxy) return "Обычный DNS: не подменяет адреса нейросетей, поэтому они не открываются";
         var e = (error ?? "").Trim();
@@ -624,7 +626,7 @@ public sealed record ServiceChip(string Name, string State)
         {
             var name = p.Split(' ', ':')[0];
             // «капча» — желтым, как «регион»: доступ есть, но мешает проверка Google, а не блокировка сервиса
-            var state = p.Contains('✓') ? "ok" : p.Contains("регион") || p.Contains("капча") ? "region" : "fail";
+            var state = p.Contains("не подтвержден") ? "unknown" : p.Contains('✓') ? "ok" : p.Contains("регион") || p.Contains("капча") ? "region" : "fail";
             return new ServiceChip(name, state);
         }).ToList();
 }

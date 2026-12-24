@@ -11,7 +11,7 @@ namespace Dnex.Services;
 /// </summary>
 public static class ServiceAccess
 {
-    public enum Result { Open, Closed, Error }
+    public enum Result { Open, Closed, Error, BrowserCheck, RateLimited, ErrorPage, Unchecked }
 
     private static readonly int[] DefaultOk = { 200, 401 };
 
@@ -21,7 +21,7 @@ public static class ServiceAccess
     /// </summary>
     private static readonly string[] WebBlockMarkers = { "app-unavailable-in-region", "google.com/sorry" };
 
-    /// <summary>Страница проверки Cloudflare: браузер ее проходит сам, значит, сайт доступен.</summary>
+    /// <summary>Страница проверки Cloudflare не подтверждает, что браузер пройдет проверку.</summary>
     private static readonly string[] ChallengeMarkers = { "challenge-platform", "cf-chl", "cf_chl" };
 
     /// <summary>Ответ API: код и тело. Без ключа нормой является 401 с текстом ошибки самого сервиса.</summary>
@@ -45,29 +45,39 @@ public static class ServiceAccess
         return code >= 400 && code < 500 ? Result.Closed : Result.Error;
     }
 
-    /// <summary>
-    /// Ответ сайта сервиса (chatgpt.com, claude.ai, gemini.google.com). Правила по живым ответам:
-    /// редирект на страницу «недоступно в регионе» или на капчу Google — закрыто;
-    /// редирект внутри того же сайта — доступ (так работает вход в аккаунт); на чужой сайт — неясно;
-    /// 403 с проверкой Cloudflare — доступ, браузер ее пройдет; 403 без нее — закрыто;
-    /// остальные ответы до 500 — сайт ответил; 5xx — сервис не отвечает нормально.
-    /// </summary>
+    /// <summary>Ответ сайта. Проверку браузера и временное ограничение отличаем от явного запрета.</summary>
     public static Result ClassifyWeb(CheckTarget t, int code, string body, string? location = null)
     {
         if (WebBlockMarkers.Any(m => body.Contains(m, StringComparison.OrdinalIgnoreCase)
                                   || (location?.Contains(m, StringComparison.OrdinalIgnoreCase) ?? false)))
             return Result.Closed;
 
+        if (code == 429) return Result.RateLimited;
+        if (body.Contains("Unable to load site", StringComparison.OrdinalIgnoreCase)) return Result.ErrorPage;
+        if ((code is 403 or 503 && ChallengeMarkers.Any(m => body.Contains(m, StringComparison.OrdinalIgnoreCase))) ||
+            body.Contains("cf-chl-opt", StringComparison.OrdinalIgnoreCase) ||
+            body.Contains("_cf_chl_opt", StringComparison.OrdinalIgnoreCase))
+            return Result.BrowserCheck;
         if (code >= 300 && code < 400)
         {
             if (string.IsNullOrEmpty(location)) return Result.Error;
             if (!Uri.TryCreate(location, UriKind.Absolute, out var to)) return Result.Open; // относительный адрес: тот же сайт
             return SameSite(t.Host, to.Host) ? Result.Open : Result.Error;
         }
-        if (code == 403)
-            return ChallengeMarkers.Any(m => body.Contains(m, StringComparison.OrdinalIgnoreCase)) ? Result.Open : Result.Closed;
-        return code >= 200 && code < 500 ? Result.Open : Result.Error;
+        if (code == 403) return Result.Closed;
+        return code >= 200 && code < 300 ? Result.Open : Result.Error;
     }
+
+    internal static string WebReason(Result result) => result switch
+    {
+        Result.Open => "Сайт ответил",
+        Result.Closed => "Сайт отказал в доступе",
+        Result.BrowserCheck => "Сайт просит пройти проверку в браузере",
+        Result.RateLimited => "Сайт временно ограничил запросы. Попробуйте позже",
+        Result.ErrorPage => "Вместо сайта получена страница ошибки",
+        Result.Unchecked => "Проверен только API. Нажмите «Проверить все»",
+        _ => "Доступ к сайту подтвердить не удалось",
+    };
 
     /// <summary>Редирект на проверку Google «sorry» (капча или проверка «вы не робот»).</summary>
     public static bool IsGoogleSorry(string? location) =>

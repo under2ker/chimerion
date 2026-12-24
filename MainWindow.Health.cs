@@ -78,7 +78,7 @@ public partial class MainWindow
 
         // Неподтвержденная неудача: перепроверить через минуту, чтобы быстрее узнать о падении или о том, что все в порядке.
         // Подтвержденная и повторяющаяся: пауза растет (ProbeGate.Backoff), чтобы не слать запросы к лежащему сервису
-        _trayFails = snap.Services.Any(x => !x.Access.StartsWith('✓')) ? _trayFails + 1 : 0;
+        _trayFails = snap.Services.Any(x => !x.Unconfirmed && !x.Access.StartsWith('✓')) ? _trayFails + 1 : 0;
         var normal = TimeSpan.FromMinutes(Math.Clamp(_settings.TrayCheckMinutes, 1, 60));
         var next = _health.Suspicious ? TimeSpan.FromMinutes(1) : ProbeGate<NetSnapshot>.Backoff(normal, _trayFails);
         if (next > normal && _trayTimer.Interval <= normal) Log($"Проверки подряд неудачны: следующая через {next.TotalMinutes:0} мин, чтобы не слать лишних запросов");

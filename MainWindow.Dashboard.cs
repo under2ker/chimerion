@@ -514,7 +514,9 @@ public partial class MainWindow
             : uncertain ? "Верните настройки сети или откройте диагностику"
             : !on ? "Включите, чтобы открыть ChatGPT, Claude и Gemini"
             : aiServices.Count == 0 ? "Проверяю доступ к нейросетям…"
-            : open == aiServices.Count ? "Доступ к ИИ-сервисам настроен" : "Smart DNS подключен, но открываются не все нейросети", 4);
+            : open == aiServices.Count ? "Доступ к ИИ-сервисам настроен"
+            : aiServices.Any(x => x.Unconfirmed) ? "Доступ подтвержден не для всех нейросетей"
+            : "Smart DNS подключен, но открываются не все нейросети", 4);
         var server = active == null ? null : _servers.FirstOrDefault(x => x.Id == active.ServerId);
         bool showPlace = on && settled && server != null && !string.IsNullOrEmpty(server.LocationCell);
         // Страна выхода: в первой строке карточки, рядом с состоянием защиты
@@ -526,8 +528,10 @@ public partial class MainWindow
         var warnLines = new List<string>();
         if (partial)
         {
-            var closed = aiServices.Where(x => !x.Access.StartsWith("✓")).Select(x => x.Name).ToList();
-            warnLines.Add($"Открываются {open} из {aiServices.Count} нейросетей: {string.Join(", ", closed)} {(closed.Count == 1 ? "не открывается" : "не открываются")}");
+            var uncertainSites = aiServices.Where(x => x.Unconfirmed).Select(x => x.Name).ToList();
+            if (uncertainSites.Count > 0) warnLines.Add($"Доступ не подтвержден: {string.Join(", ", uncertainSites)}");
+            var closed = aiServices.Where(x => !x.Unconfirmed && !x.Access.StartsWith("✓")).Select(x => x.Name).ToList();
+            if (closed.Count > 0) warnLines.Add($"Открываются {open} из {aiServices.Count} нейросетей: {string.Join(", ", closed)} {(closed.Count == 1 ? "не открывается" : "не открываются")}");
         }
         if (browser.Count > 0)
         {
@@ -564,9 +568,10 @@ public partial class MainWindow
         _dashboardSmartFlag.Visibility = server?.Flag == null ? Visibility.Collapsed : Visibility.Visible;
         bool works = on && aiServices.Count > 0 && open > 0;
         _dashboardSmartChipBox.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
-        _dashboardSmartChip.Text = aiServices.Count == 0 ? "Проверка" : works ? "Работает" : "Не открывает";
-        Ui.FadeBrush(_dashboardSmartChipBox, Border.BackgroundProperty, works ? "ChipOk" : aiServices.Count == 0 ? "Surface2" : "ChipBad");
-        Ui.FadeBrush(_dashboardSmartChip, TextBlock.ForegroundProperty, works ? "Ok" : aiServices.Count == 0 ? "Muted" : "Bad");
+        bool unsure = !works && aiServices.Any(x => x.Unconfirmed);
+        _dashboardSmartChip.Text = unsure ? "Не подтвержден" : aiServices.Count == 0 ? "Проверка" : works ? "Работает" : "Не открывает";
+        Ui.FadeBrush(_dashboardSmartChipBox, Border.BackgroundProperty, works ? "ChipOk" : unsure ? "ChipWarn" : aiServices.Count == 0 ? "Surface2" : "ChipBad");
+        Ui.FadeBrush(_dashboardSmartChip, TextBlock.ForegroundProperty, works ? "Ok" : unsure ? "Warn" : aiServices.Count == 0 ? "Muted" : "Bad");
         _dashboardPlainDns.Text = snap == null ? "Еще не проверялся" : PrivacyGuard.Mask(snap.SystemDns);
         _dashboardPlainHint.Text = active?.Split == true ? $"Общий DNS: {active.GeneralName}" : on ? "Тот же Smart DNS" : "DNS вашей сети";
         _dashboardPlainDns.ToolTip = _dashboardPlainHint.Text;
