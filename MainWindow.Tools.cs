@@ -533,7 +533,12 @@ public partial class MainWindow
                 using (NetHistory.Because("возврат настроек после оборванного изменения"))
                 {
                     using var load = Loading.Begin(this, "Возвращаю настройки сети…", "Возвращаю…");
-                    try { await DnsSwitcher.RestoreAsync(Log); ConnectionChanged(); load.Done("Настройки сети возвращены"); }
+                    try { await DnsSwitcher.RestoreCheckedAsync(Log); ConnectionChanged(); load.Done("Настройки сети возвращены"); }
+                    catch (Exception e) when (e is PowerShellDeniedException or DnsRestoreIncompleteException)
+                    {
+                        ReportDnsFailure(e);
+                        load.Done("Не удалось вернуть настройки", LoadResult.Bad);
+                    }
                     catch (OperationCanceledException) { Log("Настройки сети не возвращены: права администратора не выданы"); load.Done("Права администратора не выданы", LoadResult.Cancel); }
                     catch (Exception e) { Log("Не удалось вернуть настройки сети: " + e.Message); load.Done("Не удалось вернуть настройки", LoadResult.Bad); }
                     finally

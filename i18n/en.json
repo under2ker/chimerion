@@ -3261,5 +3261,19 @@
  "{0} — проверена": "{0} — verified",
  "Эта версия мной не проверена: программа спросит перед установкой": "I have not verified this version: the app will ask before installing",
  "Полный список версий не загрузился: {0}": "The full list of versions did not load: {0}",
- "Список версий не загрузился. Попробуйте позже": "The list of versions did not load. Try again later"
+ "Список версий не загрузился. Попробуйте позже": "The list of versions did not load. Try again later",
+ "Подключение не подтверждено": "Connection not confirmed",
+ "Верните настройки сети или откройте диагностику": "Restore network settings or open diagnostics",
+ "Вернуть DNS": "Restore DNS",
+ "Подключение не подтверждено. Проверьте настройки DNS в разделе «Диагностика».": "Connection not confirmed. Check DNS settings in Diagnostics.",
+ "Windows запрещает запуск PowerShell. Проверьте, открывается ли Windows PowerShell, затем повторите попытку.": "Windows blocked PowerShell. Check whether Windows PowerShell opens and try again.",
+ "PowerShell не успел прочитать настройки сети. Повторите попытку через минуту.": "PowerShell timed out reading network settings. Try again in a minute.",
+ "Автоподбор остановлен. Проверьте подключение в диагностике.": "Automatic selection stopped. Check your connection in Diagnostics.",
+ "DNS системы не совпадает с подключением ({0}) или не подтверждены правила для ИИ": "System DNS does not match the connection ({0}) or AI rules could not be verified",
+ "Исходный DNS восстановлен не полностью": "Original DNS settings were only partially restored",
+ "Исходный DNS восстановлен не полностью. Копия сохранена. Откройте «Диагностику» и нажмите «Вернуть настройки».": "Original DNS settings were only partially restored. The backup was kept. Open Diagnostics and select Restore settings.",
+ "Копия сохранена. Подключите адаптер и повторите восстановление.": "The backup was kept. Reconnect the adapter and try restoring again.",
+ "Переключиться на «{0}» не удалось. Возвращаю прежний сервер «{1}»": "Could not switch to {0}. Restoring the previous server {1}",
+ "Переключиться не удалось. Проверьте DNS в диагностике.": "Could not switch. Check your DNS in Diagnostics.",
+ "Подключиться к «{0}» не получилось, и вернуть «{1}» тоже не вышло (подробности в журнале). Проверьте DNS в диагностике.": "Could not connect to {0} or restore {1}. See the log for details. Check your DNS in Diagnostics."
 }

@@ -24,7 +24,7 @@ public partial class MainWindow
 
     private async Task CheckServiceHealthAsync(NetSnapshot snap)
     {
-        if (DnsSwitcher.GetActive() is not { } active || _busyConn || snap.Services.Count == 0) return;
+        if (_dnsUnconfirmed || DnsSwitcher.GetActive() is not { } active || _busyConn || snap.Services.Count == 0) return;
         var key = $"{active.ServerId}|{active.Since:O}";
         if (_healthFor != key) { _health.Reset(); _healthFor = key; }
         // Работает сторонний VPN: запросы идут через него, и неудачи не про сервер. Ложных тревог не поднимаем

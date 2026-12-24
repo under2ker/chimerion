@@ -700,6 +700,32 @@ public class DnsScenarioTests
     }
 
     [Fact]
+    public async Task Missing_static_dns_survives_startup_and_an_absent_adapter()
+    {
+        using var sim = new NetSim(OneEthernet(a => { a.static4 = "192.0.2.55"; a.dns4 = new() { a.static4 }; }));
+        await DnsSwitcher.ApplyAsync(Server, new AppSettings(), _ => { });
+        sim.Edit(s => s.adapters[0].failSetStatic = true);
+        await Assert.ThrowsAsync<DnsRestoreIncompleteException>(() => DnsSwitcher.RestoreCheckedAsync(_ => { }));
+
+        var state = StartupCheck.Current(Array.Empty<Dnex.Services.Tools.Tool>());
+        var issues = StartupCheck.Inspect(state);
+        Assert.Contains(StartupIssue.DnsNotRestored, issues);
+        Assert.DoesNotContain(StartupIssue.StaleBackup, issues);
+        DnsSwitcher.DropStaleBackup();
+        Assert.True(DnsSwitcher.BackupExists);
+
+        var adapter = sim.Load().adapters.Single();
+        sim.Edit(s => s.adapters.Clear());
+        Assert.False(await DnsSwitcher.RestoreAsync(_ => { }));
+        Assert.True(DnsSwitcher.RestorePending);
+        adapter.failSetStatic = false;
+        sim.Edit(s => s.adapters.Add(adapter));
+        await DnsSwitcher.RestoreCheckedAsync(_ => { });
+        Assert.Equal("192.0.2.55", sim["Sim-Ethernet"].static4);
+        Assert.False(DnsSwitcher.BackupExists);
+    }
+
+    [Fact]
     public async Task Watchdog_detects_reset_on_only_one_simulated_adapter()
     {
         using var sim = new NetSim(new NetSim.State
@@ -741,6 +767,63 @@ public class DnsScenarioTests
         Assert.Contains(log, l => l.Contains("возвращаю исходные настройки DNS"));
         Assert.All(sim.Load().adapters, a => Assert.Equal(new[] { "192.168.1.1" }, a.dns4));
         Assert.Null(DnsSwitcher.GetActive());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Denied_launch_keeps_previous_dns_without_another_elevation(bool switching)
+    {
+        using var sim = new NetSim(OneEthernet());
+        if (switching) await DnsSwitcher.ApplyAsync(Server, new AppSettings(), _ => { });
+        var before = sim.CurrentDns();
+        var denied = 0;
+        sim.Before = script =>
+        {
+            if (script.Contains("Clear-DnsClientCache"))
+            {
+                denied++;
+                throw new System.ComponentModel.Win32Exception(5);
+            }
+            return Task.CompletedTask;
+        };
+        var next = new DnsServer { Name = "Другой", Primary = "203.0.113.42" };
+        await Assert.ThrowsAsync<PowerShellDeniedException>(() => DnsSwitcher.ApplyAsync(next, new AppSettings(), _ => { }));
+        Assert.Equal(1, denied);
+        Assert.Equal(before, sim.CurrentDns());
+        Assert.Equal(switching ? Server.Id : (Guid?)null, DnsSwitcher.GetActive()?.ServerId);
+    }
+
+    [Fact]
+    public async Task Failed_change_and_denied_restore_keep_only_recovery_state()
+    {
+        using var sim = new NetSim(OneEthernet(a => a.failSet = true));
+        sim.Before = script => script.Contains("-ResetServerAddresses")
+            ? throw new System.ComponentModel.Win32Exception(5)
+            : Task.CompletedTask;
+        await Assert.ThrowsAsync<PowerShellDeniedException>(() => DnsSwitcher.ApplyAsync(Server, new AppSettings(), _ => { }));
+        var pending = DnsSwitcher.GetActive()!;
+        Assert.True(pending.Pending);
+        Assert.False(await DnsSwitcher.IsAppliedAsync(pending));
+        Assert.True(DnsSwitcher.BackupExists);
+        sim.Before = null;
+        sim.Edit(s => s.adapters[0].failSet = false);
+        await DnsSwitcher.RestoreAsync(_ => { });
+        Assert.Null(DnsSwitcher.GetActive());
+    }
+
+    [Fact]
+    public async Task Read_timeout_does_not_attempt_a_change()
+    {
+        using var sim = new NetSim(OneEthernet());
+        DnsSwitcher.Runner = (_, elevated) =>
+        {
+            Assert.False(elevated);
+            return Task.FromResult((-1, "Timeout"));
+        };
+        await Assert.ThrowsAsync<TimeoutException>(() => DnsSwitcher.ApplyAsync(Server, new AppSettings(), _ => { }));
+        Assert.Null(DnsSwitcher.GetActive());
+        Assert.False(DnsSwitcher.BackupExists);
     }
 
     [Fact]

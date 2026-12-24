@@ -504,19 +504,21 @@ public partial class MainWindow
         int open = aiServices.Count(x => x.Access.StartsWith("✓"));
 
         // Карточка защиты. Пока защита включается или выключается, карточка уже показывает, куда идет дело
-        bool on = active != null;
+        bool uncertain = active != null && (_dnsUnconfirmed || active.Pending);
+        bool on = active != null && !uncertain;
         bool switching = _dashboardPowerTarget != null || _busyConn;
         bool goingOn = _dashboardPowerTarget ?? !on;
         bool settled = !switching;
-        Ui.SwapText(_dashboardTitle, switching ? (goingOn ? "Включаю защиту…" : "Выключаю защиту…") : on ? "Защита активна" : "Защита выключена");
+        Ui.SwapText(_dashboardTitle, switching ? (goingOn ? "Включаю защиту…" : "Выключаю защиту…") : uncertain ? "Подключение не подтверждено" : on ? "Защита активна" : "Защита выключена");
         Ui.SwapText(_dashboardDescription, switching ? (goingOn ? "Меняю DNS и проверяю, что интернет работает" : "Возвращаю DNS вашей сети")
+            : uncertain ? "Верните настройки сети или откройте диагностику"
             : !on ? "Включите, чтобы открыть ChatGPT, Claude и Gemini"
             : aiServices.Count == 0 ? "Проверяю доступ к нейросетям…"
             : open == aiServices.Count ? "Доступ к ИИ-сервисам настроен" : "Smart DNS подключен, но открываются не все нейросети", 4);
         var server = active == null ? null : _servers.FirstOrDefault(x => x.Id == active.ServerId);
         bool showPlace = on && settled && server != null && !string.IsNullOrEmpty(server.LocationCell);
         // Страна выхода: в первой строке карточки, рядом с состоянием защиты
-        Ui.SwapText(_dashboardHeroMode, switching ? "Это занимает несколько секунд" : !on ? "Остальной интернет работает как обычно"
+        Ui.SwapText(_dashboardHeroMode, switching ? "Это занимает несколько секунд" : uncertain ? "" : !on ? "Остальной интернет работает как обычно"
             : showPlace ? server!.LocationCell : active!.Split ? "Нейросети через Smart DNS, остальной трафик через обычный DNS" : "Весь трафик идет через Smart DNS", 3);
         _dashboardHeroMode.ToolTip = showPlace ? server!.LocationTooltip : null;
         bool partial = on && settled && aiServices.Count > 0 && open < aiServices.Count;
@@ -547,10 +549,10 @@ public partial class MainWindow
             _dashboardShownOn = on;
         }
         _dashboardSyncing = true;
-        _dashboardPower.IsChecked = switching ? goingOn : on;
+        _dashboardPower.IsChecked = switching ? goingOn : active != null;
         _dashboardPower.IsHitTestVisible = settled && !_dashboardChecking; // занято: нажатия не принимаются, но вид не тускнеет
         _dashboardSyncing = false;
-        Ui.SwapText(_dashboardPowerText, switching ? (goingOn ? "Включаю…" : "Выключаю…") : on ? "Включено" : "Выключено");
+        Ui.SwapText(_dashboardPowerText, switching ? (goingOn ? "Включаю…" : "Выключаю…") : uncertain ? "Вернуть DNS" : on ? "Включено" : "Выключено");
         Ui.FadeBrush(_dashboardPowerText, TextBlock.ForegroundProperty, on && settled ? "Ok" : "Text");
 
         Ui.SwapText(_dashboardSmartName, active == null ? "Не подключен" : PrivacyGuard.Mask(server?.ShortName ?? active.Name));
@@ -611,7 +613,7 @@ public partial class MainWindow
         RefreshDashboardModes();
         RefreshDashboardSplit();
         RefreshDashboardZone();
-        RefreshDashboardServers(active);
+        RefreshDashboardServers(on ? active : null);
     }
 
     /// <summary>
@@ -814,11 +816,11 @@ public partial class MainWindow
             SelectBest();
             if (ServerGrid.SelectedItem is DnsServer s)
             {
-                if (!await ConnectToAsync(s)) DashboardMessage("Не удалось подключиться. Проверьте журнал и диагностику.", true);
+                if (!await ConnectToAsync(s)) DashboardMessage(_dnsFailure ?? "Не удалось подключиться. Проверьте журнал и диагностику.", true);
             }
             else { ShowControlPanel(); DashboardMessage("Сначала найдите рабочий сервер."); ShowToast("Сначала найдите рабочий сервер", "Warn"); }
         }
-        if (_disconnectFailed) DashboardMessage("Не удалось восстановить DNS. Подробности в диагностике.", true);
+        if (_disconnectFailed) DashboardMessage(_dnsFailure ?? "Не удалось восстановить DNS. Подробности в диагностике.", true);
         RefreshDashboard();
     }
     /// <summary>
@@ -840,7 +842,7 @@ public partial class MainWindow
             ShowToast($"«{DnsServer.Clip(pref.DisplayName)}» сейчас не отвечает. Предлагаю лучший сервер из списка", "Warn");
             return false;
         }
-        if (!await ConnectToAsync(pref)) DashboardMessage("Не удалось подключиться. Проверьте журнал и диагностику.", true);
+        if (!await ConnectToAsync(pref)) DashboardMessage(_dnsFailure ?? "Не удалось подключиться. Проверьте журнал и диагностику.", true);
         return true;
     }
 

@@ -245,7 +245,7 @@ public partial class MainWindow : Window
             InitSupport();
             StartSiteWatch();
             ScheduleUpdateCheck(); // настройку «Проверять новую версию» смотрит сама проверка: ее можно включить на ходу
-            if (DnsSwitcher.GetActive() is { } a)
+            if (!_dnsUnconfirmed && DnsSwitcher.GetActive() is { } a)
                 Log($"Активно подключение «{a.Name}» с {a.Since:dd.MM HH:mm}.");
             SelectBest();
 

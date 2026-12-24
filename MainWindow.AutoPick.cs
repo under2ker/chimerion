@@ -14,6 +14,7 @@ public partial class MainWindow
         if (_autoPicking || _busyConn || _dashboardChecking) return;
         if (_dashboardToolBusy) { ShowToast("Сначала дождитесь, пока закончится включение Telegram или обхода", "Warn"); return; }
         _autoPicking = true;
+        _uacDeclined = false; // новый явный запрос пользователя
         using var cause = NetHistory.Because("автоподбор режима");
         try
         {
@@ -33,7 +34,16 @@ public partial class MainWindow
                 if (_uacDeclined) { Log("Автоподбор остановлен: права администратора не выданы. Подключение могло остаться на последнем опробованном сервере"); return; }
                 tried++;
                 DashboardMessage($"Подбираю режим: пробую «{s.DisplayName}» ({tried} из {candidates.Count})…");
-                if (!await ConnectToAsync(s, auto: true)) { Log($"Автоподбор: «{s.DisplayName}» не подключился, иду дальше"); continue; }
+                if (!await ConnectToAsync(s, auto: true))
+                {
+                    if (_uacDeclined || _dnsUnconfirmed)
+                    {
+                        DashboardMessage(_dnsFailure ?? "Автоподбор остановлен. Проверьте подключение в диагностике.", true);
+                        return;
+                    }
+                    Log($"Автоподбор: «{s.DisplayName}» не подключился, иду дальше");
+                    continue;
+                }
                 var snap = await ConnectionProbe.TakeAsync(_settings);
                 var tally = AutoPick.Tally(snap.Services.Where(x => names.Contains(x.Name)));
                 Log($"Автоподбор: «{s.DisplayName}»: нейросети открываются {tally.Open}, закрыты {tally.Closed}, не подтверждены {tally.Unknown}");
@@ -52,7 +62,7 @@ public partial class MainWindow
             // Идеального не нашлось: остаемся на лучшем из того, что открылось
             if (best != null && bestScore > 0)
             {
-                if (DnsSwitcher.GetActive()?.ServerId != best.Id) await ConnectToAsync(best, auto: true);
+                if (!await SelectAfterPickAsync(best)) return;
                 DashboardMessage(null);
                 ShowToast($"Полностью рабочего режима не нашлось. Оставил «{best.DisplayName}»: часть нейросетей открывается", "Warn");
                 Log($"Автоподбор: полностью рабочего режима нет, выбран «{best.DisplayName}»");
@@ -61,13 +71,30 @@ public partial class MainWindow
             else
             {
                 // Ничего не подошло: возвращаем то, что было до подбора, а не оставляем человека без Smart DNS
-                if (before != null) { if (DnsSwitcher.GetActive()?.ServerId != before.Id) await ConnectToAsync(before, auto: true); }
-                else if (DnsSwitcher.GetActive() != null) await DisconnectAsync("автоподбор: ни один сервер не открыл нейросети");
+                if (!await SelectAfterPickAsync(before)) return;
                 DashboardMessage("Подобрать режим не удалось: ни один из проверенных серверов не открыл нейросети. Подробности в «Диагностике»", true);
                 Log("Автоподбор: ни один сервер не открыл нейросети, DNS возвращены");
             }
         }
         finally { _autoPicking = false; RefreshDashboard(); }
+    }
+
+    private async Task<bool> SelectAfterPickAsync(DnsServer? target)
+    {
+        var active = DnsSwitcher.GetActive();
+        if (target == null)
+        {
+            if (active == null ? !DnsSwitcher.ActiveUnread && !DnsSwitcher.RestorePending
+                               : await DisconnectAsync("автоподбор: ни один сервер не открыл нейросети")) return true;
+        }
+        else if (active?.ServerId == target.Id)
+        {
+            if (!_dnsUnconfirmed && await DnsSwitcher.IsAppliedAsync(active) && !WatchdogStale(active)) return true;
+            await RefreshConnectionAsync(resetMonitor: false);
+        }
+        else if (await ConnectToAsync(target, auto: true)) return true;
+        DashboardMessage(_dnsFailure ?? "Автоподбор остановлен. Проверьте подключение в диагностике.", true);
+        return false;
     }
 
     /// <summary>

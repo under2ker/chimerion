@@ -56,6 +56,33 @@ public partial class MainWindow
     /// <summary>Пользователь отказал в правах администратора на автоматическое действие. Сторож и замена сервера ждут его.</summary>
     private bool _uacDeclined;
     private bool _busyConn;
+    private bool _dnsUnconfirmed;
+    private string? _dnsFailure;
+
+    private async Task ApplyAndCheckAsync(DnsServer server, DnsServer? backup)
+    {
+        await DnsSwitcher.ApplyAsync(server, _settings, Log, backup);
+        ConnectionChanged();
+        await Task.Delay(300); // Windows обновляет адреса адаптеров после завершения скрипта
+        if (DnsSwitcher.GetActive() is not { } active || active.ServerId != server.Id ||
+            (!await DnsSwitcher.IsAppliedAsync(active) && !await RetryDnsCheckAsync(active)))
+            throw new DnsUnconfirmedException();
+    }
+
+    private static async Task<bool> RetryDnsCheckAsync(DnsSwitcher.ActiveConnection active)
+    {
+        await Task.Delay(700);
+        return await DnsSwitcher.IsAppliedAsync(active);
+    }
+
+    private void ReportDnsFailure(Exception error)
+    {
+        _dnsFailure = error.Message;
+        _uacDeclined = true; // остановить автоматические попытки до явного действия
+        Log(error.Message);
+        ShowToast(error.Message, "Bad");
+        DashboardMessage(error.Message, true);
+    }
 
     /// <summary>Главная кнопка: не подключено → подключить к выбранному (или к лучшему); подключено → отключить.</summary>
     private async void Main_Click(object sender, RoutedEventArgs e)
@@ -88,11 +115,11 @@ public partial class MainWindow
     /// </summary>
     private async Task ReturnPreviousAfterFailedSwitchAsync(DnsServer s, DnsServer prevServer, bool auto)
     {
-        Log($"Переключиться на «{s.DisplayName}» не удалось, DNS вернулся к исходному. Возвращаю прежний сервер «{prevServer.DisplayName}»");
+        Log($"Переключиться на «{s.DisplayName}» не удалось. Возвращаю прежний сервер «{prevServer.DisplayName}»");
         try
         {
             var prevBackup = BackupOk ? ConnectionMonitor.Backup(_servers.Where(Usable), prevServer, SafetyFit) : null;
-            await DnsSwitcher.ApplyAsync(prevServer, _settings, Log, prevBackup);
+            await ApplyAndCheckAsync(prevServer, prevBackup);
             Log($"Прежний сервер «{prevServer.DisplayName}» возвращен");
             ShowToast($"Переключиться на «{s.DisplayName}» не удалось, вернул «{prevServer.DisplayName}»", "Warn");
             if (!auto)
@@ -100,14 +127,18 @@ public partial class MainWindow
                     $"Подключиться к «{s.DisplayName}» не получилось из-за ошибки Windows при смене DNS (подробности в журнале). Подключение к «{prevServer.DisplayName}» возвращено, все работает как раньше.",
                     DialogKind.Warn, "Подключение");
         }
+        catch (Exception error) when (error is PowerShellDeniedException or TimeoutException or DnsUnconfirmedException or DnsRestoreIncompleteException)
+        {
+            ReportDnsFailure(error);
+        }
         catch (Exception re)
         {
             if (re is UacDeclinedException) _uacDeclined = true;
             Log("Вернуть прежний сервер не удалось: " + re.Message);
-            ShowToast("Переключиться не удалось, DNS вернулся к исходному. Нажмите «Подключить»", "Bad");
+            ShowToast("Переключиться не удалось. Проверьте DNS в диагностике.", "Bad");
             if (!auto)
                 DnexDialog.Show("Переключиться не удалось",
-                    $"Подключиться к «{s.DisplayName}» не получилось, и вернуть «{prevServer.DisplayName}» тоже не вышло (подробности в журнале). DNS вернулся к исходным настройкам: интернет работает, но Smart DNS сейчас выключен. Нажмите «Подключить», чтобы попробовать снова.",
+                    $"Подключиться к «{s.DisplayName}» не получилось, и вернуть «{prevServer.DisplayName}» тоже не вышло (подробности в журнале). Проверьте DNS в диагностике.",
                     DialogKind.Warn, "Подключение");
         }
     }
@@ -139,6 +170,7 @@ public partial class MainWindow
             ShowToast("Подождите: идет подключение", "Warn");
             return false;
         }
+        _dnsFailure = null;
         bool connected = false;
         // Для отмены: к какому серверу было подключение до этого (если было)
         var prevActive = DnsSwitcher.GetActive();
@@ -197,8 +229,7 @@ public partial class MainWindow
             load?.Stage("Применяю настройки DNS…", "Windows может спросить права администратора", "Применяю…");
             load?.Progress(3, 4);
             var backup = BackupOk ? ConnectionMonitor.Backup(_servers.Where(Usable), s, SafetyFit) : null;
-            await DnsSwitcher.ApplyAsync(s, _settings, Log, backup);
-            ConnectionChanged();
+            await ApplyAndCheckAsync(s, backup);
             _disconnectFailed = false; // новое подключение: сторож снова следит за ним
             _uacDeclined = false;
             if (!auto) _monitor.ForgetRestores();
@@ -207,7 +238,6 @@ public partial class MainWindow
             ProgressText.Text = "Проверяю интернет…";
             load?.Stage("Проверяю интернет…", "Открываются ли сайты после смены DNS", "Проверяю…");
             load?.Progress(4, 4);
-            await Task.Delay(300);
             if (!await DnsSwitcher.SystemDnsWorksAsync(ProbeHosts, TimeSpan.FromSeconds(8)))
             {
                 // Переключение вручную с рабочего сервера: возвращаем прежний сервер, а не исходные DNS. Раньше
@@ -218,17 +248,20 @@ public partial class MainWindow
                     try
                     {
                         var prevBackup = BackupOk ? ConnectionMonitor.Backup(_servers.Where(Usable), prevServer, SafetyFit) : null;
-                        await DnsSwitcher.ApplyAsync(prevServer, _settings, Log, prevBackup);
+                        await ApplyAndCheckAsync(prevServer, prevBackup);
                         ShowToast($"«{s.DisplayName}» не отвечает, вернул «{prevServer.DisplayName}»", "Bad");
                         (loadResult, loadKind) = ("Сервер не отвечает, вернул прежний", LoadResult.Warn);
                         DnexDialog.Show("Сервер не отвечает", $"После переключения на «{s.DisplayName}» сайты не открывались, поэтому подключение к «{prevServer.DisplayName}» возвращено.",
                             DialogKind.Warn, "Подключение");
                         return false;
                     }
-                    catch (Exception ex) { Log("Вернуть прежний сервер не удалось: " + ex.Message); }
+                    catch (Exception ex) when (ex is not (PowerShellDeniedException or TimeoutException or DnsUnconfirmedException or DnsRestoreIncompleteException))
+                    {
+                        Log("Вернуть прежний сервер не удалось: " + ex.Message);
+                    }
                 }
                 Log("После подключения сайты не открываются. Откатываю настройки.");
-                await DnsSwitcher.RestoreAsync(Log);
+                await DnsSwitcher.RestoreCheckedAsync(Log);
                 ShowToast("Откат: сервер не отвечает", "Bad");
                 (loadResult, loadKind) = ("Сервер не отвечает, DNS возвращен", LoadResult.Bad);
                 if (!auto)
@@ -248,6 +281,11 @@ public partial class MainWindow
                 (loadResult, loadKind) = ("Защита включена", LoadResult.Ok);
                 CountSessionSwitch(prevActive, s);
             }
+        }
+        catch (Exception error) when (error is PowerShellDeniedException or TimeoutException or DnsUnconfirmedException or DnsRestoreIncompleteException)
+        {
+            ReportDnsFailure(error);
+            (loadResult, loadKind) = ("Не удалось подключиться", LoadResult.Bad);
         }
         catch (DohUnavailableException)
         {
@@ -368,6 +406,7 @@ public partial class MainWindow
     {
         if (_busyConn) return false;
         _busyConn = true;
+        _dnsFailure = null;
         bool restored = false;
         BeginWork();
         // При выходе из программы облачко не нужно: окно сейчас закроется
@@ -382,7 +421,7 @@ public partial class MainWindow
             // и задержала бы возврат интернета на десятки секунд
             _before = _after ?? _traySnap;
             _after = null;
-            await DnsSwitcher.RestoreAsync(Log);
+            await DnsSwitcher.RestoreCheckedAsync(Log);
             ConnectionChanged();
             restored = true;
             (loadResult, loadKind) = ("Защита выключена", LoadResult.Ok);
@@ -402,6 +441,11 @@ public partial class MainWindow
                 _ = DnsSwitcher.ReportStateAsync(Log); // что осталось в системе: в журнал, уведомление его не ждет
                 _ = AfterChangeProbeAsync("После отключения", connected: false); // DNS уже вернулись, проверка не держит кнопку
             }
+        }
+        catch (Exception error) when (error is PowerShellDeniedException or DnsRestoreIncompleteException)
+        {
+            _disconnectFailed = true;
+            ReportDnsFailure(error);
         }
         catch (Exception ex)
         {
@@ -467,21 +511,24 @@ public partial class MainWindow
     }
 
     /// <summary>Обновляет плашку и кнопки по фактическому состоянию (файл подключения + системный DNS).</summary>
-    private async Task RefreshConnectionAsync()
+    private async Task RefreshConnectionAsync(bool resetMonitor = true)
     {
         await RefreshCurrentDnsAsync();
         ModeWindow.Refresh();
         var active = DnsSwitcher.GetActive();
-        bool on = active != null;
+        var unconfirmed = active != null && !NoAutoDns && !await DnsSwitcher.IsAppliedAsync(active);
+        if (!ReferenceEquals(active, DnsSwitcher.GetActive())) return;
+        _dnsUnconfirmed = unconfirmed || active?.Pending == true;
+        bool on = active != null && !_dnsUnconfirmed;
         // Стиль кнопки не меняем: цвет плавно переходит от синего к красному (см. AnimateConnectColor).
-        var connText = on ? "Отключить" : "Подключить";
+        var connText = _dnsUnconfirmed ? "Вернуть настройки" : on ? "Отключить" : "Подключить";
         ConnectButton.Content = connText;
         CompactConnect.Content = connText;
-        ConnectButton.ToolTip = on ? "Вернуть исходные настройки DNS" : "Подключиться к выбранному серверу. По умолчанию выбирается лучший";
+        ConnectButton.ToolTip = active != null ? "Вернуть исходные настройки DNS" : "Подключиться к выбранному серверу. По умолчанию выбирается лучший";
         AnimateConnectColor(on ? "BadSoft" : "AccentButton");
         UpdateSwitchButton();
         var activeName = on ? (_servers.FirstOrDefault(x => x.Id == active!.ServerId)?.ShortName ?? DnsServer.Clip(active!.Name)) : null;
-        ConnText.Text = on ? $"Подключено · {activeName}" : "Не подключено: нажмите «Подключить»";
+        ConnText.Text = _dnsUnconfirmed ? "Подключение не подтверждено" : on ? $"Подключено · {activeName}" : "Не подключено: нажмите «Подключить»";
         UpdateTray(on ? _servers.FirstOrDefault(x => x.Id == active!.ServerId) : null, activeName);
         foreach (var srv in _servers) srv.IsConnected = on && srv.Id == active!.ServerId;
         _view?.Refresh(); // подключенный сервер поднимается наверх
@@ -490,8 +537,9 @@ public partial class MainWindow
         // По ссылке на палитру, а не снимком: при смене темы карточка перекрашивается вместе со всем окном
         ConnPill.SetResourceReference(Border.BorderBrushProperty, on ? "Ok" : "Border");
         ConnPill.SetResourceReference(Border.BackgroundProperty, on ? "OkSoft" : "Surface");
-        _monitor.Reset();
-        if (on) _watchdog.Start(); else _watchdog.Stop();
+        if (resetMonitor) _monitor.Reset();
+        RefreshDashboard();
+        if (active != null) _watchdog.Start(); else _watchdog.Stop();
         UpdateConnectionLocation();
         UpdateTopList(); // флаги и страны появились: блок «Лучшие по стабильности» перерисуется с ними
         UpdateStatusVisuals();
@@ -508,7 +556,8 @@ public partial class MainWindow
         // Прежний посредник DoH (отдельный процесс через Планировщик) заменен прокси внутри программы: его задания,
         // процессы и файлы больше не нужны. Подключение через него переводит на прокси EnsureConnectionAfterStartAsync
         await LegacyRelayCleanup.RunAsync(Log);
-        if (issues.Any(StartupCheck.NeedsRestore)) ShowToast("Прошлый запуск оборвался: верните настройки сети в «Диагностике»", "Warn");
+        if (issues.Contains(StartupIssue.DnsNotRestored)) ShowToast(new DnsRestoreIncompleteException().Message, "Warn");
+        else if (issues.Any(StartupCheck.NeedsRestore)) ShowToast("Прошлый запуск оборвался: верните настройки сети в «Диагностике»", "Warn");
     }
 
     /// <summary>Сколько раз повторять проверку после запуска, пока запись о подключении занята другой программой.</summary>
@@ -538,7 +587,8 @@ public partial class MainWindow
     {
         await Task.Delay(TimeSpan.FromMinutes(1));
         var issues = await InspectStartupAsync(attempt);
-        if (issues.Any(StartupCheck.NeedsRestore)) ShowToast("Прошлый запуск оборвался: верните настройки сети в «Диагностике»", "Warn");
+        if (issues.Contains(StartupIssue.DnsNotRestored)) ShowToast(new DnsRestoreIncompleteException().Message, "Warn");
+        else if (issues.Any(StartupCheck.NeedsRestore)) ShowToast("Прошлый запуск оборвался: верните настройки сети в «Диагностике»", "Warn");
     }
 
     /// <summary>
@@ -552,6 +602,12 @@ public partial class MainWindow
         if (DnsSwitcher.GetActive() is not { } active) return;
         // Копия данных для тестов и снимков: подключение в ней чужое, DNS этого компьютера не трогаем
         if (Environment.GetEnvironmentVariable("DNEX_NO_AUTORESTORE") == "1") return;
+        // Аварийная запись не является просьбой повторить оборванное переключение.
+        if (active.Pending)
+        {
+            ShowToast(new DnsUnconfirmedException().Message, "Warn");
+            return;
+        }
         // Подключение через DoH-прокси программы: прокси живет в программе, поднимаем его сразу, до ожидания сети.
         // До этого DNS шел через прежний DNS сети, который стоит на адаптерах после прокси
         bool proxyOk = await DnsSwitcher.EnsureProxyAsync(active, Log);
@@ -581,14 +637,16 @@ public partial class MainWindow
             Log(active.RelayChannel != null ? "Подключение шло через прежний посредник DoH. Перевожу его на DoH-прокси программы"
                                             : "DoH-прокси программы не встал на прежний адрес. Ставлю подключение заново");
             if (_servers.FirstOrDefault(x => x.Id == active.ServerId) is { } again && await ConnectToAsync(again, auto: true)) return;
+            if (_uacDeclined) return;
             Log("Поставить подключение заново не вышло. Возвращаю исходные настройки DNS");
-            try { await DnsSwitcher.RestoreAsync(Log); }
+            try { await DnsSwitcher.RestoreCheckedAsync(Log); }
             catch (Exception ex) { Log("Вернуть исходные настройки DNS не удалось: " + ex.Message); }
             await RefreshConnectionAsync();
             return;
         }
         if (!ConnectionMonitor.NeedsRestore(active, current, SplitDns.RulesPresent(), out bool rulesLost, adapters))
         {
+            if (_dnsUnconfirmed) await RefreshConnectionAsync();
             Log($"DNS «{active.Name}» на месте");
             return;
         }
@@ -640,7 +698,7 @@ public partial class MainWindow
         if (_disconnectFailed) return; // пользователь пытался отключиться: подключение не возвращаем
         if (_uacDeclined) return;      // в правах отказали: без действия пользователя запрос не повторяем
         var active = DnsSwitcher.GetActive();
-        if (active == null) { _watchdog.Stop(); return; }
+        if (active == null || active.Pending) { _watchdog.Stop(); return; }
 
         bool up = await SystemCheck.NetworkUpAsync();
         var current = up ? await DnsSwitcher.GetCurrentAddressesAsync() : new List<IPAddress>();
@@ -653,6 +711,11 @@ public partial class MainWindow
         // Проверки шли несколько секунд: за это время пользователь мог начать подключение или отключиться.
         // Тогда решение сторожа устарело: чинить чужое действие нельзя, иначе он сообщил бы о ложном сбое
         if (WatchdogStale(active)) return;
+        if (up && _dnsUnconfirmed != ConnectionMonitor.NeedsRestore(active, current, rulesPresent, out _, adapters))
+        {
+            await RefreshConnectionAsync(resetMonitor: false);
+            if (WatchdogStale(active)) return;
+        }
         switch (verdict)
         {
             case ConnectionMonitor.Verdict.Ok:
@@ -801,7 +864,7 @@ public partial class MainWindow
         if (_busyConn || _uacDeclined) return; // пользователь уже что-то делает сам или отказал в правах
         Log(_settings.AccountSafetyGuard ? "Сторож: замены с той же страной выхода не нашлось. Отключаюсь и возвращаю исходные DNS"
                                          : "Сторож: замена не нашлась. Отключаюсь и возвращаю исходные DNS");
-        await DisconnectAsync("сервер перестал отвечать, замена не нашлась", userWaits: false);
+        if (!await DisconnectAsync("сервер перестал отвечать, замена не нашлась", userWaits: false)) return;
         DnexDialog.Show($"«{active.Name}» перестал отвечать",
             _settings.AccountSafetyGuard
                 ? "Рабочей замены с той же страной выхода не нашлось, а менять страну сама программа не будет: это грозит баном аккаунта. CHIMERION отключилась и вернула исходные настройки DNS. Сервер с другой страной можно выбрать вручную, на свой риск."

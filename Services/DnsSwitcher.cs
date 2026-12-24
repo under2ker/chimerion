@@ -23,6 +23,15 @@ public sealed class DohRelayFailedException(string message) : InvalidOperationEx
 public sealed class StateFileBusyException() : IOException(
     "Файл настроек DNS занят другой программой (антивирус или резервное копирование). Сеть не менялась, попробуйте еще раз через минуту");
 
+public sealed class PowerShellDeniedException(Exception cause) : InvalidOperationException(
+    "Windows запрещает запуск PowerShell. Проверьте, открывается ли Windows PowerShell, затем повторите попытку.", cause);
+
+public sealed class DnsRestoreIncompleteException() : InvalidOperationException(
+    "Исходный DNS восстановлен не полностью. Копия сохранена. Откройте «Диагностику» и нажмите «Вернуть настройки».");
+
+public sealed class DnsUnconfirmedException() : InvalidOperationException(
+    "Подключение не подтверждено. Проверьте настройки DNS в разделе «Диагностика».");
+
 /// <summary>Смена DNS на активных адаптерах Windows через PowerShell (NetTCPIP / DnsClient).</summary>
 public static class DnsSwitcher
 {
@@ -55,6 +64,7 @@ public static class DnsSwitcher
     /// <summary>Копия без подключения: иначе следующее подключение вернуло бы при отключении устаревшие DNS.</summary>
     public static void DropStaleBackup()
     {
+        if (File.Exists(Storage.PathOf(ActiveFile)) || RestorePending) return;
         try { File.Delete(Storage.PathOf(BackupFile)); } catch (IOException) { }
     }
 
@@ -74,6 +84,8 @@ public static class DnsSwitcher
     /// поэтому отключиться можно всегда, даже если CHIMERION закрылась аварийно.</summary>
     public sealed class ActiveConnection
     {
+        // До подтверждения скрипта запись нужна для восстановления, в том числе после сбоя процесса.
+        public bool Pending { get; set; }
         public Guid ServerId { get; set; }
         public string Name { get; set; } = "";
         public List<string> Addresses { get; set; } = new();
@@ -217,6 +229,24 @@ public static class DnsSwitcher
         public string? Static { get; set; }
         /// <summary>Статически заданные DNS для IPv6 (пусто — от роутера). В копиях старых версий нет.</summary>
         public string? Static6 { get; set; }
+        public bool RestorePending { get; set; }
+
+        public string Key() => System.Guid.TryParse(Guid, out var guid) ? guid.ToString("B") : InterfaceIndex.ToString();
+    }
+
+    // Метка лежит в самой копии. При ошибке чтения безопаснее сохранить ее до следующей проверки.
+    internal static bool RestorePending
+    {
+        get
+        {
+            if (!BackupExists) return false;
+            try
+            {
+                var json = File.ReadAllText(Storage.PathOf(BackupFile));
+                return JsonSerializer.Deserialize<List<AdapterBackup>>(json, Storage.Options)?.Any(a => a == null || a.RestorePending) ?? true;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return true; }
+        }
     }
 
     /// <summary>DNS системы: читаем сетевые интерфейсы напрямую. Раньше запускался PowerShell, это секунда на каждую проверку.</summary>
@@ -252,7 +282,7 @@ public static class DnsSwitcher
             var path = Storage.PathOf(BackupFile);
             if (!File.Exists(path)) return new List<IReadOnlyCollection<IPAddress>>();
             var backup = JsonSerializer.Deserialize<List<AdapterBackup>>(File.ReadAllText(path), Storage.Options) ?? new();
-            var ids = backup.Select(a => a.Guid?.Trim('{', '}')).Where(g => !string.IsNullOrEmpty(g)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var ids = backup.Select(a => a?.Guid?.Trim('{', '}')).Where(g => !string.IsNullOrEmpty(g)).ToHashSet(StringComparer.OrdinalIgnoreCase);
             return System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
                 .Where(n => n.OperationalStatus == System.Net.NetworkInformation.OperationalStatus.Up && ids.Contains(n.Id.Trim('{', '}')))
                 .Select(n => (IReadOnlyCollection<IPAddress>)n.GetIPProperties().DnsAddresses.Where(a => !a.IsIPv6SiteLocal).Distinct().ToList())
@@ -269,6 +299,8 @@ public static class DnsSwitcher
     /// на адаптеры и в правила NRPT, без DoH. null — без запасного.</param>
     public static async Task ApplyAsync(DnsServer s, AppSettings settings, Action<string> log, DnsServer? backup = null)
     {
+        var prev = GetActive();
+        if (ActiveUnread) throw new StateFileBusyException();
         var addrs = new List<string>();
         if (IPAddress.TryParse(s.Primary, out var p)) addrs.Add(p.ToString());
         if (IPAddress.TryParse(s.Secondary, out var sec)) addrs.Add(sec.ToString());
@@ -289,7 +321,7 @@ public static class DnsSwitcher
 
             {
                 // Без системного DoH даже заданный IP не заменяет шифрованное подключение.
-                var (capabilityCode, capability) = await Runner(
+                var (capabilityCode, capability) = await RunDnsScriptAsync(
                     "if (Get-Command Add-DnsClientDohServerAddress -ErrorAction SilentlyContinue) { 'DOH_AVAILABLE' } else { 'DOH_UNAVAILABLE' }", false);
                 if (capabilityCode != 0) throw new InvalidOperationException("Не удалось проверить поддержку DoH в Windows");
                 if (capability.Trim() == "DOH_UNAVAILABLE")
@@ -368,7 +400,6 @@ public static class DnsSwitcher
         }
         bool touchAdapters = adapterAddrs.Count > 0;
 
-        var prev = GetActive();
         // Прежнее подключение могло быть через DoH-прокси: новый работает на другом локальном адресе (или это тот же
         // прокси, если DoH-адрес не менялся), поэтому прежний останавливается только после успешной смены DNS или отката
         var prevProxy = prev?.ProxyListen;
@@ -489,7 +520,7 @@ public static class DnsSwitcher
         // Запись о подключении сохраняем ДО смены DNS: если что-то упадет посередине, отключение все равно сработает.
         var active = new ActiveConnection
         {
-            ServerId = s.Id, Name = s.Name, Addresses = addrs,
+            Pending = true, ServerId = s.Id, Name = s.Name, Addresses = addrs,
             ProtectedDohTemplate = proxy == null && doh != null ? Storage.Protect(doh.Replace("''", "'")) : null,
             DohAddedFor = prev?.DohAddedFor.ToList() ?? new(),
             Ipv6Disabled = prevV6,
@@ -508,7 +539,7 @@ public static class DnsSwitcher
 
         try
         {
-            var (code, output) = await Runner(sb.ToString(), true);
+            var (code, output) = await RunDnsScriptAsync(sb.ToString(), true);
             foreach (var line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
             {
                 var l = line.Trim();
@@ -517,17 +548,18 @@ public static class DnsSwitcher
                 else if (l.StartsWith("V6ON ")) active.Ipv6Disabled.Remove(l[5..]);
                 else log(l);
             }
+            active.Pending = code != 0;
             Storage.SaveRequired(ActiveFile, active);
             if (code != 0) throw new InvalidOperationException("PowerShell завершился с ошибкой, см. журнал");
         }
-        catch (OperationCanceledException)
+        catch (Exception ex) when (ex is OperationCanceledException or PowerShellDeniedException)
         {
-            // Права не выданы (UAC отклонен): скрипт не запускался, DNS не менялся. Если до этого было подключение,
+            // Отказ в запуске или отмена UAC: скрипт не запускался, DNS не менялся. Если до этого было подключение,
             // его DNS по-прежнему стоит на адаптерах: возвращаем запись о нем, иначе отключить его будет нечем.
-            NetHistory.Add($"Подключение к «{s.ShortName}» не выполнено", "Windows не получила права администратора, настройки сети не менялись");
+            NetHistory.Add($"Подключение к «{s.ShortName}» не выполнено", ex is PowerShellDeniedException ? ex.Message : "Windows не получила права администратора, настройки сети не менялись");
             // Новый прокси уже поднят, но DNS не менялся: прежнее подключение (и его прокси) остаются как были.
             if (newProxy != null) await StopProxyQuietlyAsync(newProxy, log);
-            if (prev != null) Storage.Save(ActiveFile, prev);
+            if (prev != null) Storage.SaveRequired(ActiveFile, prev);
             else
             {
                 var path = Storage.PathOf(ActiveFile);
@@ -540,7 +572,12 @@ public static class DnsSwitcher
             // Скрипт мог успеть поменять часть адаптеров: возвращаем все, что было до подключения.
             log("Подключение не удалось, возвращаю исходные настройки DNS");
             NetHistory.Add($"Подключение к «{s.ShortName}» не удалось", "исходные настройки DNS возвращаются");
-            try { await RestoreAsync(log); }
+            try { await RestoreCheckedAsync(log); }
+            catch (Exception re) when (re is PowerShellDeniedException or DnsRestoreIncompleteException)
+            {
+                log("Откат не удался, см. журнал: " + re.Message);
+                throw;
+            }
             catch (Exception re) { log("Откат не удался, см. журнал: " + re.Message); }
             // DNS уже исходный: прежний прокси (если был) больше не нужен, новый остановило отключение.
             if (prevProxy != null) await StopProxyQuietlyAsync(prevProxy, log);
@@ -566,11 +603,39 @@ public static class DnsSwitcher
         NetHistory.Add($"Подключено: {s.ShortName}", string.Join("; ", changed));
     }
 
+    private static async Task<(int Code, string Output)> RunDnsScriptAsync(string script, bool elevated)
+    {
+        try
+        {
+            var result = await Runner(script, elevated);
+            if (!elevated && result.Code == -1)
+                throw new TimeoutException("PowerShell не успел прочитать настройки сети. Повторите попытку через минуту.");
+            return result;
+        }
+        catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 5)
+        {
+            throw new PowerShellDeniedException(ex);
+        }
+    }
+
+    /// <summary>Проверяем фактические адреса и правила. Одна запись в active.json не доказывает подключение.</summary>
+    internal static async Task<bool> IsAppliedAsync(ActiveConnection active)
+    {
+        if (active.Pending) return false;
+        try
+        {
+            var current = await GetCurrentAddressesAsync();
+            var adapters = await GetCurrentAdapterAddressesAsync();
+            return !ConnectionMonitor.NeedsRestore(active, current, !active.UsesNrpt || SplitDns.RulesPresent(), out _, adapters);
+        }
+        catch (System.Net.NetworkInformation.NetworkInformationException) { return false; }
+    }
+
     /// <summary>Запоминаем исходные настройки один раз — до первой смены.</summary>
     private static async Task EnsureBackupAsync(Action<string> log)
     {
         if (File.Exists(Storage.PathOf(BackupFile))) return;
-        var (code, json) = await Runner(
+        var (code, json) = await RunDnsScriptAsync(
             "$r = foreach ($a in Get-NetAdapter -Physical | Where-Object { $_.Status -eq 'Up' }) {\n" +
             "  $p = \"HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Interfaces\\$($a.InterfaceGuid)\"\n" +
             "  $ns = (Get-ItemProperty -Path $p -Name NameServer -ErrorAction SilentlyContinue).NameServer\n" +
@@ -585,6 +650,11 @@ public static class DnsSwitcher
         log("Исходные настройки DNS сохранены");
     }
 
+    public static async Task RestoreCheckedAsync(Action<string> log)
+    {
+        if (!await RestoreAsync(log)) throw new DnsRestoreIncompleteException();
+    }
+
     /// <summary>
     /// Безопасное отключение:
     /// 1) каждому адаптеру из резервной копии (ищем по GUID, не по номеру) возвращаем исходные DNS;
@@ -592,14 +662,14 @@ public static class DnsSwitcher
     /// 3) удаляем добавленные CHIMERION записи DoH (глобальные и на интерфейсах);
     /// 4) сбрасываем кэш и сверяем результат — если адреса CHIMERION остались, сообщаем об ошибке.
     /// </summary>
-    public static async Task RestoreAsync(Action<string> log)
+    public static async Task<bool> RestoreAsync(Action<string> log)
     {
         var path = Storage.PathOf(BackupFile);
         var backup = File.Exists(path) ? Storage.LoadOrCreate(BackupFile, () => new List<AdapterBackup>()) : new();
         var active = GetActive();
         // Копия или запись о подключении заняты другой программой: вместо них пришли пустые значения. Возврат по ним сбросил бы
         // статический DNS на автоматический и удалил бы настоящую копию, поэтому сеть не трогаем (аудит DNS-04)
-        if ((File.Exists(path) && Storage.IsUnread(BackupFile)) || ActiveUnread)
+        if ((File.Exists(path) && Storage.IsUnread(BackupFile)) || ActiveUnread || backup.Any(a => a == null))
         {
             log("Файл настроек DNS занят другой программой: отключение отложено, сеть не менялась");
             NetHistory.Add("Отключение отложено", "файл настроек DNS занят другой программой, сеть не менялась");
@@ -674,17 +744,17 @@ public static class DnsSwitcher
               # Если в «исходных» почему-то оказались адреса CHIMERION — не возвращаем их, а ставим автоматические.
               if ($want -and @($want -split ',' | Where-Object { $ours -contains $_ }).Count -gt 0) { $want = '' }
               if ($want6 -and @($want6 -split ',' | Where-Object { $ours -contains $_ }).Count -gt 0) { $want6 = '' }
-              $all = @()
+              $key = if ($backup.ContainsKey($g)) { $g } else { [string]$a.ifIndex }
+              $all = @(@($want -split ',') + @($want6 -split ',') | Where-Object { $_ } | Select-Object -Unique)
               try {
                 # Сначала автоматические DNS для IPv4 и IPv6, потом исходные статические, если они были
                 Set-DnsClientServerAddress -InterfaceIndex $a.ifIndex -ResetServerAddresses -ErrorAction Stop
-                $all = @(@($want -split ',') + @($want6 -split ',') | Where-Object { $_ } | Select-Object -Unique)
                 if ($all.Count -gt 0) { Set-DnsClientServerAddress -InterfaceIndex $a.ifIndex -ServerAddresses $all -ErrorAction Stop }
               } catch { Write-Output "WARN $($a.Name): $($_.Exception.Message)" }
               foreach ($ip in $ours) {
                 Remove-Item "HKLM:\SYSTEM\CurrentControlSet\Services\Dnscache\InterfaceSpecificParameters\$g\DohInterfaceSettings\Doh\$ip" -Recurse -ErrorAction SilentlyContinue
               }
-              $touched += [pscustomobject]@{ Name = $a.Name; Index = [int]$a.ifIndex; Mode = $(if ($want) { 'исходные' } else { 'автоматически (DHCP)' }); Want = @($all) }
+              $touched += [pscustomobject]@{ Key = $key; Name = $a.Name; Index = [int]$a.ifIndex; Mode = $(if ($want) { 'исходные' } else { 'автоматически (DHCP)' }); Want = @($all) }
             }
             # Итог по тронутым адаптерам одним запросом
             $dnsAfter = Get-DnsByIndex
@@ -694,7 +764,8 @@ public static class DnsSwitcher
               if (@($after | Where-Object { $ours -contains $_ }).Count -gt 0) { Write-Output "LEFT $($t.Name)" }
               # Исходный статический DNS должен реально стоять: иначе сброс прошел, а возврат нет, и копию удалять нельзя
               $miss = @($t.Want | Where-Object { $_ -and ($after -notcontains $_) })
-              if ($miss.Count -gt 0) { Write-Output "MISS $($t.Name): нужно $($miss -join ', '), сейчас $(if ($after.Count) { $after -join ', ' } else { 'автоматически' })" }
+              if ($miss.Count -gt 0) { Write-Output "PENDING $($t.Key)"; Write-Output "MISS $($t.Name): нужно $($miss -join ', '), сейчас $(if ($after.Count) { $after -join ', ' } else { 'автоматически' })" }
+              else { Write-Output "RESTORED $($t.Key)" }
             }
             # На Windows 10 без DoH (до сборки 19628) этой команды нет: без проверки отключение падало целиком,
             # запись о подключении оставалась, и сторож подключал снова
@@ -712,15 +783,18 @@ public static class DnsSwitcher
 
         Ipv6NotRestored.Clear();
         var v6failed = new List<string>();
-        var (code, output) = await Runner(sb.ToString(), true);
+        var (code, output) = await RunDnsScriptAsync(sb.ToString(), true);
         bool left = false;
-        bool missed = false;
+        // Если при повторе адаптера нет, его адреса по-прежнему нужны.
+        var pending = backup.Where(a => a.RestorePending).Select(a => a.Key()).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Trim()))
         {
             if (line.StartsWith("RESULT ")) log("  " + line[7..]);
             else if (line.StartsWith("WARN ")) log("  ⚠ " + line[5..]);
             else if (line.StartsWith("LEFT ")) { left = true; log("  ✗ Остались адреса CHIMERION: " + line[5..]); }
-            else if (line.StartsWith("MISS ")) { missed = true; log("  ✗ Исходный DNS не вернулся: " + line[5..]); }
+            else if (line.StartsWith("PENDING ")) pending.Add(line[8..]);
+            else if (line.StartsWith("RESTORED ")) pending.Remove(line[9..]);
+            else if (line.StartsWith("MISS ")) log("  ✗ Исходный DNS не вернулся: " + line[5..]);
             else if (line.StartsWith("V6FAIL "))
             {
                 var rest = line[7..];
@@ -743,6 +817,13 @@ public static class DnsSwitcher
         // Адаптеры, где IPv6 включить не удалось, остаются в файле: следующее отключение или подключение попробует снова
         if (v6failed.Count > 0) File.WriteAllLines(v6path, v6failed);
         else if (File.Exists(v6path)) File.Delete(v6path);
+        bool missed = pending.Count > 0;
+        if (missed)
+        {
+            foreach (var a in backup) a.RestorePending = pending.Contains(a.Key());
+            // До удаления active.json, иначе при обрыве проверка запуска сочтет копию устаревшей.
+            Storage.SaveRequired(BackupFile, backup);
+        }
         var activePath = Storage.PathOf(ActiveFile);
         if (File.Exists(activePath)) File.Delete(activePath);
         // Исходный статический DNS вернуть не удалось: копию оставляем, чтобы следующее отключение попробовало снова
@@ -753,7 +834,7 @@ public static class DnsSwitcher
         {
             log("Отключено, но исходный DNS вернулся не на всех адаптерах: резервная копия сохранена");
             NetHistory.Add("Отключено, но исходный DNS вернулся не полностью", "на части адаптеров не удалось вернуть прежние адреса; резервная копия сохранена, чтобы повторить попытку");
-            return;
+            return false;
         }
         log("Отключено: исходные настройки DNS восстановлены");
         var restored = new List<string> { "DNS адаптеров возвращен к исходному (из резервной копии или автоматический)" };
@@ -761,6 +842,7 @@ public static class DnsSwitcher
         if (active?.ProxyListen != null) restored.Add("DoH-прокси программы остановлен");
         if (v6off.Count > 0) restored.Add(v6failed.Count == 0 ? $"IPv6 включен обратно на {v6off.Count} адаптерах" : $"IPv6 включен не везде: не вернулся на {v6failed.Count} из {v6off.Count}");
         NetHistory.Add("Отключено: исходные настройки DNS восстановлены", string.Join("; ", restored));
+        return true;
     }
 
     /// <summary>

@@ -306,6 +306,7 @@ public partial class MainWindow
         int total = cur.Services.Count;
         (string text, string color) v =
             disconnected ? (proxied == 0 ? "отключено, сервисы идут напрямую" : "отключено, но адреса еще подменены: перезапустите браузер", proxied == 0 ? "Ok" : "Warn")
+            : _dnsUnconfirmed ? ("Подключение не подтверждено", "Warn")
             : DnsSwitcher.GetActive() == null ? ($"не подключено · открываются {open} из {total}", "Muted")
             : proxied > 0 && open == total ? ($"работает · все {total} сервиса доступны", "Ok")
             : proxied > 0 ? ($"открываются {open} из {total} сервисов", "Warn")

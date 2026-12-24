@@ -49,7 +49,7 @@ public partial class MainWindow
         UpdateHeaderStats();
         if (snap != null)
         {
-            bool connected = DnsSwitcher.GetActive() != null;
+            bool connected = !_dnsUnconfirmed && DnsSwitcher.GetActive() != null;
             // Пока подключено, проверка каждые 5 минут обновляет и блок «Проверка подключения» в полном виде
             if (connected && !_compact && !_busyConn) _after = snap;
             if (_compact || connected) ShowCompare();
@@ -64,7 +64,7 @@ public partial class MainWindow
     /// </summary>
     private void SyncActiveSummary(NetSnapshot snap)
     {
-        if (snap.Services.Count == 0) return;
+        if (_dnsUnconfirmed || snap.Services.Count == 0) return;
         var active = DnsSwitcher.GetActive();
         var srv = active == null ? null : _servers.FirstOrDefault(x => x.Id == active.ServerId);
         if (srv == null) return;
@@ -273,13 +273,14 @@ public partial class MainWindow
     private void UpdateTray(DnsServer? srv, string? name)
     {
         if (_trayStatus == null || _tray == null) return;
-        _trayStatus.Text = name == null ? "Не подключено" : DnsServer.Clip(name, 26);
+        if (_dnsUnconfirmed) { srv = null; name = null; }
+        _trayStatus.Text = _dnsUnconfirmed ? "Подключение не подтверждено" : name == null ? "Не подключено" : DnsServer.Clip(name, 26);
         _trayStatus.Tag = name == null ? "dot-off" : "dot"; // цвет текста и точки выбирает отрисовка (Tray.cs, ItemColor)
         if (_trayPing != null)
             _trayPing.SetPing(srv?.LatencyMs, srv?.LatencyMs == null ? "Пинг: —" : $"Пинг: {srv.PingText} мс");
         if (_trayStab != null)
             _trayStab.Text = srv == null ? "Стабильность: —" : $"Стабильность: {srv.Stability}";
-        var tip = name == null ? "CHIMERION: не подключено" : $"CHIMERION: подключено, {name}";
+        var tip = _dnsUnconfirmed ? "Подключение не подтверждено" : name == null ? "CHIMERION: не подключено" : $"CHIMERION: подключено, {name}";
         _tray.Text = tip.Length <= 63 ? tip : tip[..63]; // подсказка трея не длиннее 63 символов
     }
 

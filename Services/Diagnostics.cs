@@ -54,7 +54,8 @@ public static class Diagnostics
         var current = await DnsSwitcher.GetCurrentAddressesAsync();
         foreach (var issue in (await Task.Run(() => StartupCheck.Inspect(StartupCheck.Current(tools)))).Where(i => i != StartupIssue.StaleBackup))
             items.Add(StartupCheck.NeedsRestore(issue)
-                ? new DiagItem(DiagLevel.Bad, StartupCheck.Describe(issue), "Прошлое изменение сети оборвалось. Кнопка вернет исходные настройки", "restore-network", "Вернуть настройки")
+                ? new DiagItem(DiagLevel.Bad, StartupCheck.Describe(issue),
+                    issue == StartupIssue.DnsNotRestored ? "Копия сохранена. Подключите адаптер и повторите восстановление." : "Прошлое изменение сети оборвалось. Кнопка вернет исходные настройки", "restore-network", "Вернуть настройки")
                 : new DiagItem(DiagLevel.Warn, StartupCheck.Describe(issue)));
         if (active == null)
             items.Add(new DiagItem(DiagLevel.Info, "Не подключено", "DNS системы: " + (current.Count == 0 ? "автоматически" : string.Join(", ", current)),
@@ -62,9 +63,9 @@ public static class Diagnostics
         else
         {
             var adapters = await DnsSwitcher.GetCurrentAdapterAddressesAsync();
-            var onAdapters = !ConnectionMonitor.NeedsRestore(active, current, !active.UsesNrpt || SplitDns.RulesPresent(), out _, adapters);
-            items.Add(new DiagItem(onAdapters ? DiagLevel.Ok : DiagLevel.Bad, $"Подключено: {activeName} с {active.Since:dd.MM HH:mm}",
-                !onAdapters ? $"DNS системы не совпадает с подключением ({string.Join(", ", current)}) или пропали правила для ИИ: их сбросила другая программа или Windows"
+            var onAdapters = !active.Pending && !ConnectionMonitor.NeedsRestore(active, current, !active.UsesNrpt || SplitDns.RulesPresent(), out _, adapters);
+            items.Add(new DiagItem(onAdapters ? DiagLevel.Ok : DiagLevel.Bad, !onAdapters ? "Подключение не подтверждено" : $"Подключено: {activeName} с {active.Since:dd.MM HH:mm}",
+                !onAdapters ? $"DNS системы не совпадает с подключением ({string.Join(", ", current)}) или не подтверждены правила для ИИ"
                 : active.Split ? $"Два DNS: домены ИИ через {activeName} ({string.Join(", ", active.Addresses)}), остальное через «{active.GeneralName}» ({(current.Count == 0 ? "автоматически" : string.Join(", ", current))})"
                 : $"DNS системы: {string.Join(", ", current)}" + (active.ReadDohTemplate() != null || active.ProxyListen != null ? ", DoH" : ""),
                 onAdapters ? null : "reconnect", "Переподключить"));
