@@ -26,7 +26,7 @@
 <script type="application/ld+json">
 {"@context":"https://schema.org","@type":"SoftwareApplication","name":"CHIMERION","operatingSystem":"Windows 10, Windows 11",
  "applicationCategory":"UtilitiesApplication","offers":{"@type":"Offer","price":"0","priceCurrency":"RUB"},
- "downloadUrl":"https://github.com/under2ker/chimerion/releases/download/v0.1.180/CHIMERION-0.1.180-win-x64.zip","author":{"@type":"Person","name":"under2ker"},
+ "downloadUrl":"https://github.com/under2ker/chimerion/releases/download/v0.1.215/CHIMERION-0.1.215-win-x64.zip","author":{"@type":"Person","name":"under2ker"},
  "description":"Smart DNS для ChatGPT, Claude и Gemini, обход замедления YouTube и Discord, ускорение Telegram."}
 </script>
 <script>document.documentElement.classList.add("js")</script>
@@ -471,7 +471,7 @@ h2 { font: 650 clamp(27px, 3.3vw, 42px)/1.1 var(--display); letter-spacing: -.03
       <a href="#faq">Вопросы</a>
       <a href="https://t.me/chimeriondns">Telegram</a>
       <a href="https://github.com/under2ker/chimerion">GitHub</a>
-      <a class="get dl" href="https://github.com/under2ker/chimerion/releases/download/v0.1.180/CHIMERION-0.1.180-win-x64.zip">Скачать</a>
+      <a class="get dl" href="https://github.com/under2ker/chimerion/releases/download/v0.1.215/CHIMERION-0.1.215-win-x64.zip">Скачать</a>
     </nav>
   </div>
 </header>
@@ -484,9 +484,9 @@ h2 { font: 650 clamp(27px, 3.3vw, 42px)/1.1 var(--display); letter-spacing: -.03
         <h1>Нейросети, YouTube и Telegram в одной программе</h1>
         <p class="lead">CHIMERION помогает подобрать сервер и включить нужные инструменты. Результат зависит от вашей сети и выбранного сервера.</p>
         <div class="actions">
-          <a class="btn go dl" href="https://github.com/under2ker/chimerion/releases/download/v0.1.180/CHIMERION-0.1.180-win-x64.zip">
+          <a class="btn go dl" href="https://github.com/under2ker/chimerion/releases/download/v0.1.215/CHIMERION-0.1.215-win-x64.zip">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M5 21h14"/></svg>
-            <span class="dl-text">Скачать 0.1.180 <small>1,5 МБ</small></span>
+            <span class="dl-text">Скачать 0.1.215 <small>1,6 МБ</small></span>
           </a>
           <a class="btn" href="#start">Как начать <span aria-hidden="true">↘</span></a>
         </div>
@@ -548,7 +548,7 @@ h2 { font: 650 clamp(27px, 3.3vw, 42px)/1.1 var(--display); letter-spacing: -.03
   <section class="band" aria-labelledby="look">
     <div class="wrap">
       <h2 id="look">Включили и пользуетесь</h2>
-      <p class="intro">На главном экране видно состояние подключения, доступность сервисов и нужные переключатели. Сначала программа проверит серверы, затем можно включить защиту и выбрать остальные инструменты.</p>
+      <p class="intro">После подключения CHIMERION сверяет DNS с настройками Windows. Если API отвечает, а сам сайт показывает ошибку или требует проверки в браузере, на главном экране вы увидите «Не подтвержден».</p>
       <figure class="screen">
         <div class="frame">
           <img src="img/main.webp?v=0.1.130" srcset="img/main-480.webp?v=0.1.130 480w, img/main-800.webp?v=0.1.130 800w, img/main-1200.webp?v=0.1.130 1200w, img/main.webp?v=0.1.130 1440w" sizes="(max-width: 1220px) calc(100vw - 56px), 1164px" width="1440" height="900" loading="lazy" alt="Главный экран CHIMERION: защита включена, ChatGPT, Claude и Gemini доступны, Telegram, YouTube и Discord работают, три лучших сервера">
@@ -642,7 +642,7 @@ h2 { font: 650 clamp(27px, 3.3vw, 42px)/1.1 var(--display); letter-spacing: -.03
     <div class="wrap pair">
       <div>
         <h2 id="sites-h">Скажет, почему сайт не открывается</h2>
-        <p class="intro">Программа следит за сайтами, которыми вы пользуетесь. Если какой-то перестал открываться, программа уведомит об этом и попробует определить причину. В «Помощи» на вкладке «Под наблюдением» появится доступное действие.</p>
+        <p class="intro">Включите наблюдение за сайтами, которыми пользуетесь. Если сайт перестанет открываться, программа попробует определить причину. При одновременном сбое нескольких сайтов она запишет в журнал начало и итог сбоя.</p>
         <ul class="ticks">
           <li><b>Блокирует провайдер:</b> одна кнопка добавит сайт в обход zapret.</li>
           <li><b>Закрыт для России:</b> сайт отправится в Smart DNS.</li>
@@ -718,7 +718,7 @@ h2 { font: 650 clamp(27px, 3.3vw, 42px)/1.1 var(--display); letter-spacing: -.03
         </details>
         <details>
           <summary>Как проверить, что архив настоящий?</summary>
-          <p>Каждый архив собирается на GitHub Actions из открытого кода, а GitHub подтверждает происхождение. Проверить можно командой <span class="code">gh attestation verify CHIMERION-0.1.180-win-x64.zip -R under2ker/chimerion</span>. Программа сама проверяет подпись каждого обновления.</p>
+          <p>Каждый архив собирается на GitHub Actions из открытого кода, а GitHub подтверждает происхождение. Проверить можно командой <span class="code">gh attestation verify CHIMERION-0.1.215-win-x64.zip -R under2ker/chimerion</span>. Программа сама проверяет подпись каждого обновления.</p>
         </details>
         <details>
           <summary>Чем это лучше VPN?</summary>
@@ -753,9 +753,9 @@ h2 { font: 650 clamp(27px, 3.3vw, 42px)/1.1 var(--display); letter-spacing: -.03
         <p class="intro">Бесплатно. Новые версии ставятся кнопкой внутри программы. <a class="news" href="https://github.com/under2ker/chimerion/blob/main/CHANGELOG.md">Что нового</a></p>
       </div>
       <div class="actions">
-        <a class="btn go dl" href="https://github.com/under2ker/chimerion/releases/download/v0.1.180/CHIMERION-0.1.180-win-x64.zip">
+        <a class="btn go dl" href="https://github.com/under2ker/chimerion/releases/download/v0.1.215/CHIMERION-0.1.215-win-x64.zip">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M5 21h14"/></svg>
-          <span class="dl-text">Скачать 0.1.180 <small>1,5 МБ</small></span>
+          <span class="dl-text">Скачать 0.1.215 <small>1,6 МБ</small></span>
         </a>
         <a class="btn" href="https://ru.chimerion.dev">Зеркало в России</a>
         <a class="btn" href="https://github.com/under2ker/chimerion/releases/latest">Релиз на GitHub</a>
